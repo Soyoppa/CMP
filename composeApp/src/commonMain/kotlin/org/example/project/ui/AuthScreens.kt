@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,8 @@ import org.example.project.config.FeatureFlagStore
 import org.example.project.ui.components.AppSheet
 import org.example.project.ui.components.BounceSurface
 import org.example.project.ui.theme.AppShapes
+import org.example.project.util.UrlOpener
+import org.example.project.viewmodel.AuthEffect
 import org.example.project.viewmodel.AuthEvent
 import org.example.project.viewmodel.AuthMode
 import org.example.project.viewmodel.AuthUiState
@@ -80,6 +83,14 @@ fun WelcomeScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val signupEnabled = FeatureFlagStore.state.collectAsState().value.signupEnabled
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is AuthEffect.OpenSignUpOnWeb -> UrlOpener.open(effect.url)
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -174,6 +185,15 @@ fun AccountSheet(
 ) {
     val state by viewModel.uiState.collectAsState()
     val signupEnabled = FeatureFlagStore.state.collectAsState().value.signupEnabled
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is AuthEffect.OpenSignUpOnWeb -> UrlOpener.open(effect.url)
+            }
+        }
+    }
+
     AppSheet(
         title = if (state.mode == AuthMode.SIGN_UP) "Create an account" else "Sign in",
         subtitle = "Back up your data and use it on the web",

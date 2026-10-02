@@ -44,3 +44,6 @@ fun createOptionListViewModel(lists: List<OptionList>): OptionListViewModel =
 @Composable
 fun createAuthViewModel(startWithForm: Boolean = false, initialMode: AuthMode = AuthMode.SIGN_IN): AuthViewModel =
     viewModel(key = "auth-$startWithForm-$initialMode") { AuthViewModel(startWithForm = startWithForm, initialMode = initialMode) }
+
+@Composable
+fun createPaywallViewModel(): PaywallViewModel = viewModel { PaywallViewModel() }

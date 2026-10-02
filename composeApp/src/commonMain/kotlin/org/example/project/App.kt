@@ -73,6 +73,7 @@ import org.example.project.auth.AppUser
 import org.example.project.auth.Session
 import org.example.project.auth.SessionState
 import org.example.project.auth.sessionKey
+import org.example.project.config.ConfigManager
 import org.example.project.config.FeatureFlagStore
 import org.example.project.config.createFeatureFlagLoader
 import org.example.project.domain.transaction.TransactionFormEffect
@@ -91,11 +92,14 @@ import org.example.project.ui.SessionScope
 import org.example.project.ui.SettingsScreen
 import org.example.project.ui.SummaryScreen
 import org.example.project.ui.TransactionFormScreen
+import org.example.project.ui.PaywallScreen
 import org.example.project.ui.TransactionHistoryScreen
 import org.example.project.ui.WelcomeScreen
 import org.example.project.ui.components.BounceSurface
 import org.example.project.ui.theme.AppShapes
 import org.example.project.ui.theme.FinanceTrackerTheme
+import org.example.project.util.UrlOpener
+import org.example.project.util.initialAuthModeIsSignUp
 import org.example.project.viewmodel.AuthMode
 import org.example.project.viewmodel.createAuthViewModel
 import org.example.project.viewmodel.createChatViewModel
@@ -146,17 +150,29 @@ fun App() {
 
             // Its own scope, so every return to this screen starts from a clean form.
             SessionState.SignedOut -> OverlayScope {
-                WelcomeScreen(viewModel = createAuthViewModel(), modifier = Modifier.fillMaxSize())
+                // A mobile redirect lands here with ?mode=signup; everyone else starts on sign-in.
+                val startSignUp = remember { initialAuthModeIsSignUp() }
+                WelcomeScreen(
+                    viewModel = createAuthViewModel(startWithForm = startSignUp, initialMode = if (startSignUp) AuthMode.SIGN_UP else AuthMode.SIGN_IN),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             // Everything behind the gate lives in a per-session scope: signing out, switching
             // account or ledger discards every ViewModel, so no data survives into the next session.
             is SessionState.Active -> SessionScope(sessionKey = session.user.sessionKey) {
-                SignedInApp(
-                    user = session.user,
-                    isDarkTheme = resolvedDark,
-                    onDarkThemeChange = { darkThemeOverride = it },
-                )
+                val user = session.user
+                // Cloud sync is a one-time paid feature; an account that hasn't paid (and wasn't
+                // granted the household sheet) sees the paywall instead of its ledger.
+                if (user is AppUser.Account && !user.isEntitled) {
+                    PaywallScreen(user = user, modifier = Modifier.fillMaxSize())
+                } else {
+                    SignedInApp(
+                        user = user,
+                        isDarkTheme = resolvedDark,
+                        onDarkThemeChange = { darkThemeOverride = it },
+                    )
+                }
             }
         }
     }
@@ -348,7 +364,17 @@ private fun SignedInApp(
                             isDarkTheme = isDarkTheme,
                             onDarkThemeChange = onDarkThemeChange,
                             aiAvailable = chatAvailable,
-                            onOpenAccount = { accountSheetMode = it },
+                            // Cloud sync is a paid, web-only checkout: creating an account always
+                            // happens on the web, never in a native form — only "sign in" opens
+                            // the in-app sheet (for an account already paid for on the web).
+                            onOpenAccount = { mode ->
+                                if (mode == AuthMode.SIGN_UP) {
+                                    val webAppUrl = ConfigManager.getConfig().webAppUrl
+                                    if (webAppUrl.isNotBlank()) UrlOpener.open("$webAppUrl/?mode=signup")
+                                } else {
+                                    accountSheetMode = mode
+                                }
+                            },
                             onDeleteAccount = { deleteAccountOpen = true },
                             onOpenBudgets = openCurrentBudget,
                             onOpenCategories = { categoriesOpen = true },

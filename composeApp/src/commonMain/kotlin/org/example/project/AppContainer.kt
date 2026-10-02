@@ -8,6 +8,8 @@ import org.example.project.auth.createAuthProvider
 import org.example.project.config.ConfigManager
 import org.example.project.config.LedgerProfile
 import org.example.project.data.ai.AiRepository
+import org.example.project.data.billing.BillingCheckoutClient
+import org.example.project.data.billing.BillingStore
 import org.example.project.data.config.CloudConfigStore
 import org.example.project.data.device.DeviceData
 import org.example.project.data.device.createDeviceStore
@@ -19,6 +21,7 @@ import org.example.project.data.sheets.SheetDataSourceFactory
 import org.example.project.data.sheets.SheetsAccessStore
 import org.example.project.data.sheets.SheetsGatewayClient
 import org.example.project.data.sync.DeviceDataUploader
+import org.example.project.repository.BillingRepository
 import org.example.project.repository.ConfigRepository
 import org.example.project.repository.LedgerRepository
 
@@ -60,6 +63,19 @@ object AppContainer {
 
     val aiRepository: AiRepository by lazy { AiRepository() }
 
+    private val billingStore: BillingStore by lazy { BillingStore(firestore) }
+
+    /** Paid cloud sync — web-only checkout; see `SETUP.md` "Paid cloud sync". */
+    val billingRepository: BillingRepository by lazy {
+        BillingRepository(
+            store = billingStore,
+            checkout = BillingCheckoutClient(
+                functionsBaseUrl = { "https://us-central1-${ConfigManager.getConfig().firebaseProjectId}.cloudfunctions.net" },
+                idToken = { forceRefresh -> authProvider.idToken(forceRefresh) },
+            ),
+        )
+    }
+
     val sessionRepository: SessionRepository by lazy {
         SessionRepository(
             auth = authProvider,
@@ -75,6 +91,7 @@ object AppContainer {
                 firestore,
                 gatewayConfigured = { ConfigManager.getConfig().sheetsGatewayUrl.isNotBlank() },
             ),
+            billing = billingStore,
             eraser = AccountDataEraser(firestore),
         )
     }

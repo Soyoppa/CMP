@@ -14,5 +14,12 @@ SHEET_SCHEMA=tracker_1
 tracker_1.SHEETS_GATEWAY_URL=
 tracker_2.SHEETS_GATEWAY_URL=
 
+# --- Paid cloud sync (see SETUP.md "Paid cloud sync") ---
+# Where mobile/desktop sends people to sign up and pay (your Firebase Hosting URL for this schema).
+tracker_1.WEB_APP_URL=
+tracker_2.WEB_APP_URL=
+# Display-only; the Cloud Function (functions/.env) holds the real charged amount.
+BILLING_PRICE_PHP=499
+
 # --- Android SDK location (set by Android Studio) ---
 sdk.dir=

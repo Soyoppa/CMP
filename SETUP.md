@@ -67,14 +67,77 @@ the Transactions screen), deploy a **new version of the existing deployment** so
 stays the same. Afterwards, remove "Anyone with the link" sharing from the sheet —
 the app no longer uses a Sheets API key.
 
-## 5. Build & deploy the web app
+## 5. Paid cloud sync
+
+Cloud sync is a one-time paid feature, web-only checkout:
+
+- The **web** always requires an account, and an account always requires payment (see
+  `AppUser.Account.isEntitled` in `Session.kt`) — an unpaid account sees `PaywallScreen` instead of
+  its ledger.
+- **Mobile/desktop never embed a payment flow.** "Create an account" opens `WEB_APP_URL` in the
+  system browser (`UrlOpener`) instead of the native sign-up form; "Sign in" still works there for
+  an account already paid for on the web. This keeps the native apps free of anything App Store /
+  Play Store review would read as circumventing their in-app-purchase rules.
+- Accounts the project owner **grants the household sheet** are exempt — already a free,
+  special-cased arrangement (see §4).
+
+### 5.1 PayMongo account (gateway for GCash / Maya / cards)
+
+1. Create a PayMongo account at [paymongo.com](https://paymongo.com) and complete business
+   verification (required before you can accept live payments — test-mode keys work immediately).
+2. From the dashboard, grab the **Secret Key** (test and live) and set up a **webhook** pointing at
+   `https://us-central1-<project-id>.cloudfunctions.net/paymongoWebhook` for the
+   `link.payment.paid` event; grab its **Webhook Signing Secret**.
+3. **Verify the exact field names** `functions/src/index.ts` uses (`remarks`/`reference_number`,
+   the `link.payment.paid` event name, the webhook payload path) against PayMongo's current API
+   reference — this was written without a live sandbox test. Adjust the TypeScript if they've
+   drifted, then re-run `npm run build` inside `functions/`.
+
+### 5.2 Cloud Functions
+
+```bash
+cd functions
+cp .env.example .env            # set BILLING_PRICE_PHP (whole pesos)
+firebase functions:secrets:set PAYMONGO_SECRET_KEY
+firebase functions:secrets:set PAYMONGO_WEBHOOK_SECRET
+npm install
+npm run deploy                  # requires the Blaze (pay-as-you-go) plan
+```
+
+Functions deploy to `us-central1` — `BillingCheckoutClient.kt` hardcodes that region when building
+the client's functions URL; keep both in sync if you ever change it.
+
+### 5.3 Client config
+
+```properties
+# local.properties — one WEB_APP_URL per schema, like SHEETS_GATEWAY_URL (§4)
+tracker_1.WEB_APP_URL=https://soy-cmp-c10ca.web.app
+tracker_2.WEB_APP_URL=https://noceco-bills.web.app
+BILLING_PRICE_PHP=499           # display-only; functions/.env holds the real charged amount
+```
+
+Leaving `WEB_APP_URL` blank is a safe dev-mode fallback: sign-up just falls back to the native form
+on every platform (handy before PayMongo is set up) instead of a dead redirect.
+
+### 5.4 Firestore rules
+
+The rules add a `users/{uid}/settings/billing` doc (owner read/delete only; only the
+`paymongoWebhook` function, via the Admin SDK, may write it) and gate the ledger, budgets and
+option lists behind `isPaidOrGranted(uid)`. **This affects any already-live accounts** — deploy
+deliberately, not as a side effect of an unrelated change:
+
+```bash
+npx -y firebase-tools@latest deploy --only firestore:rules
+```
+
+## 6. Build & deploy the web app
 
 ```bash
 ./gradlew :composeApp:wasmJsBrowserDistribution
 .\scripts\deploy-all.ps1            # builds + deploys tracker_1 and tracker_2 hosting targets
 ```
 
-## 6. Tests
+## 7. Tests
 
 ```bash
 ./gradlew :composeApp:jvmTest
