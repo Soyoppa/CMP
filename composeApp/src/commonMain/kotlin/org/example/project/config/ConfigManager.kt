@@ -21,10 +21,8 @@ object ConfigManager {
         val firebaseMessagingSenderId: String,
         val firebaseAppId: String,
         val geminiModel: String,
-        /** Where a non-web platform sends people to sign up and pay for cloud sync; blank disables the redirect. */
+        /** Where a non-web platform sends people to sign up; blank disables the redirect. */
         val webAppUrl: String,
-        /** Display-only list price for the paywall; the Cloud Function holds the amount actually charged. */
-        val billingPricePhp: String,
     ) {
         /** Firebase AI Logic is usable only when the core web-app identifiers are present. */
         val isFirebaseAiConfigured: Boolean
@@ -49,7 +47,6 @@ object ConfigManager {
             firebaseAppId = BuildConfig.FIREBASE_APP_ID,
             geminiModel = BuildConfig.GEMINI_MODEL,
             webAppUrl = BuildConfig.WEB_APP_URL,
-            billingPricePhp = BuildConfig.BILLING_PRICE_PHP,
         )
     }
 

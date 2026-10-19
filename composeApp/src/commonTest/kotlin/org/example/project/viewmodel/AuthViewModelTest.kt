@@ -21,7 +21,6 @@ import org.example.project.auth.AuthUser
 import org.example.project.auth.Session
 import org.example.project.auth.SessionRepository
 import org.example.project.config.ConfigManager
-import org.example.project.data.billing.BillingStore
 import org.example.project.data.device.DeviceData
 import org.example.project.data.device.InMemoryDeviceStore
 import org.example.project.data.firestore.FirestoreRestClient
@@ -63,7 +62,6 @@ class AuthViewModelTest {
         device = if (device) DeviceData(InMemoryDeviceStore()) else null,
         uploader = null,
         sheetsAccess = SheetsAccessStore(firestore(), gatewayConfigured = { false }),
-        billing = BillingStore(firestore()),
         eraser = AccountDataEraser(firestore()),
     )
 
@@ -89,7 +87,6 @@ class AuthViewModelTest {
                 firebaseAppId = "a",
                 geminiModel = "m",
                 webAppUrl = "https://treasurer.example",
-                billingPricePhp = "499",
             )
         )
     }

@@ -14,37 +14,10 @@ service cloud.firestore {
       return value is string && value.size() <= maxLength;
     }
 
-    // Cloud sync is a one-time paid feature (see SETUP.md "Paid cloud sync"); an account the
-    // project owner granted the household sheet is exempt — that's already a free, special-cased
-    // arrangement, independent of whether its developer switch is currently on.
-    function hasActiveBilling(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid)/settings/billing)
-        && get(/databases/$(database)/documents/users/$(uid)/settings/billing).data.active == true;
-    }
-
-    function hasSheetsGrant(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid)/access/ledger)
-        && get(/databases/$(database)/documents/users/$(uid)/access/ledger).data.source == 'sheets';
-    }
-
-    function isPaidOrGranted(uid) {
-      return hasActiveBilling(uid) || hasSheetsGrant(uid);
-    }
-
-    // --- Billing: whether the account paid for cloud sync ------------------------------
-    // { active: bool, plan: string, amount: number, currency: string, paymentId: string,
-    //   referenceNumber: string, paidAt: int } — written only by the paymongoWebhook Cloud
-    // Function (Admin SDK, bypasses these rules). The owner may read it (to show the paywall) and
-    // delete it (so account deletion erases it too), but never create or update it themselves.
-    match /users/{uid}/settings/billing {
-      allow read, delete: if isOwner(uid);
-      allow create, update: if false;
-    }
-
     // --- Ledger: one document per transaction -----------------------------------------
     match /users/{uid}/transactions/{transactionId} {
-      allow read, delete: if isOwner(uid) && isPaidOrGranted(uid);
-      allow create, update: if isOwner(uid) && isPaidOrGranted(uid)
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
         && request.resource.data.keys().hasOnly(
              ['date', 'description', 'inflow', 'outflow', 'category', 'modeOfPayment', 'isPaid', 'createdAt'])
         && request.resource.data.date is string
@@ -64,8 +37,8 @@ service cloud.firestore {
     // for users who budget monthly):
     // { total: number, categories: { <category name>: number, ... }, updatedAt: int }
     match /users/{uid}/budgets/{periodId} {
-      allow read, delete: if isOwner(uid) && isPaidOrGranted(uid);
-      allow create, update: if isOwner(uid) && isPaidOrGranted(uid)
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
         && periodId.matches('^[0-9]{4}-(0[1-9]|1[0-2])(-[12])?$')
         && request.resource.data.keys().hasOnly(['total', 'categories', 'updatedAt'])
         && request.resource.data.total is number
@@ -80,7 +53,7 @@ service cloud.firestore {
       allow read, delete: if isOwner(uid);
 
       // "categories" / "incomeCategories" / "paymentModes": { items: [string, ...], updatedAt: int }
-      allow write: if isOwner(uid) && isPaidOrGranted(uid)
+      allow write: if isOwner(uid)
         && docId in ['categories', 'incomeCategories', 'paymentModes']
         && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
         && request.resource.data.items is list

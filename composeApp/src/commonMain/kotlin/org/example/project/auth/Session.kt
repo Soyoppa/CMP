@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.example.project.data.ledger.LedgerSource
 import org.example.project.data.sheets.SheetsAccess
-import org.example.project.model.BillingStatus
 
 /** Who is using the app, which decides where every piece of their data lives. */
 sealed interface AppUser {
@@ -16,26 +15,15 @@ sealed interface AppUser {
         override val ledgerSource: LedgerSource get() = LedgerSource.DEVICE
     }
 
-    /**
-     * A Firebase account: everything lives in Firestore and syncs between the web and phones.
-     * Cloud sync is a one-time paid feature (see `SETUP.md` "Paid cloud sync"); [isEntitled]
-     * decides whether this session can actually reach its ledger or should see the paywall.
-     */
+    /** A Firebase account: everything lives in Firestore and syncs between the web and phones. */
     data class Account(
         val uid: String,
         val email: String?,
         /** The developer-only household-sheet ledger; [SheetsAccess.NONE] for every store user. */
         val sheets: SheetsAccess = SheetsAccess.NONE,
-        val billing: BillingStatus = BillingStatus.NONE,
     ) : AppUser {
         override val ledgerSource: LedgerSource
             get() = if (sheets.isActive) LedgerSource.SHEETS else LedgerSource.CLOUD
-
-        /**
-         * Paid, or exempted: an account the project owner granted the household sheet never has
-         * to pay for cloud sync — it's already a special-cased, free arrangement.
-         */
-        val isEntitled: Boolean get() = billing.isActive || sheets.granted
     }
 }
 

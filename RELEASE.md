@@ -20,8 +20,11 @@ What the code already covers is marked ✅. The rest needs your accounts, assets
       `bundleRelease` refuses to run without it. Enroll in Play App Signing.
 - [ ] **Signing (iOS).** Set `TEAM_ID`, archive in Xcode on a Mac. iOS code compiles on Windows
       (`compileKotlinIosArm64`), but it has never been linked or run.
-- [ ] **Firestore rules.** `npx -y firebase-tools@latest deploy --only firestore:rules`. Includes the paid-cloud-sync gate (`isPaidOrGranted`) — deploying it turns on the paywall for any already-live accounts; see SETUP.md §5.4.
-- [ ] **Paid cloud sync setup** (SETUP.md §5): PayMongo business verification, Cloud Functions secrets (`PAYMONGO_SECRET_KEY`, `PAYMONGO_WEBHOOK_SECRET`) + `functions/.env`, `WEB_APP_URL`/`BILLING_PRICE_PHP` in `local.properties`, `firebase deploy --only functions` (needs the Blaze plan). Field names in `functions/src/index.ts` were written without a live PayMongo sandbox test — verify against current docs before relying on a real payment.
+- [ ] **Firestore rules.** `npx -y firebase-tools@latest deploy --only firestore:rules`.
+- [ ] **Remote Config flags before a public launch.** `signup_enabled` and `chat_enabled` default
+      to `true` in code; the app is currently free with no account required, so leave
+      `signup_enabled` off in the Firebase console until account creation should be public again —
+      your own account and any Sheets-granted accounts keep using "sign in" regardless of the flag.
 - [ ] **App Check** enforced for Firestore + AI Logic (see SETUP.md §2).
 - [ ] **Privacy policy URL** (both stores require one) and a support email/URL.
 - [ ] **Icons.** Android launcher icons are generated from the 300px `app_logo.png`; the iOS
@@ -41,7 +44,10 @@ What the code already covers is marked ✅. The rest needs your accounts, assets
 - ✅ Mobile works without an account (everything stored on the phone); signing in later uploads it to the account.
 - ✅ The web requires an account; every account has its own Firestore ledger, lists and budgets.
 - ✅ No pre-filled categories, payment modes or budgets — users create, rename and delete their own.
-- ✅ Cloud sync is a one-time paid feature; mobile/desktop send people to the web to pay instead of embedding any payment flow, so there's nothing for App Store / Play Store in-app-purchase review to flag.
+- ✅ The app is free: no paywall, no payment flow of any kind, nothing for App Store / Play Store
+  review to flag. Account creation and the AI assistant are gated by the `signup_enabled` /
+  `chat_enabled` Remote Config flags, so they can be turned back on (e.g. for a future paid
+  version) without a new release.
 - ✅ Household sheet is a developer-only switch: only accounts granted in the Firebase console see it, only via the authenticated Apps Script gateway; no Sheets API key in any build.
 - ✅ Real sign-in on every platform (JS SDK web, native Android, REST + Keychain iOS).
 - ✅ In-app account deletion that also erases the user's Firestore data (App Store 5.1.1(v), Play policy); no-account users can erase the phone's data from Settings.

@@ -92,7 +92,6 @@ import org.example.project.ui.SessionScope
 import org.example.project.ui.SettingsScreen
 import org.example.project.ui.SummaryScreen
 import org.example.project.ui.TransactionFormScreen
-import org.example.project.ui.PaywallScreen
 import org.example.project.ui.TransactionHistoryScreen
 import org.example.project.ui.WelcomeScreen
 import org.example.project.ui.components.BounceSurface
@@ -161,18 +160,11 @@ fun App() {
             // Everything behind the gate lives in a per-session scope: signing out, switching
             // account or ledger discards every ViewModel, so no data survives into the next session.
             is SessionState.Active -> SessionScope(sessionKey = session.user.sessionKey) {
-                val user = session.user
-                // Cloud sync is a one-time paid feature; an account that hasn't paid (and wasn't
-                // granted the household sheet) sees the paywall instead of its ledger.
-                if (user is AppUser.Account && !user.isEntitled) {
-                    PaywallScreen(user = user, modifier = Modifier.fillMaxSize())
-                } else {
-                    SignedInApp(
-                        user = user,
-                        isDarkTheme = resolvedDark,
-                        onDarkThemeChange = { darkThemeOverride = it },
-                    )
-                }
+                SignedInApp(
+                    user = session.user,
+                    isDarkTheme = resolvedDark,
+                    onDarkThemeChange = { darkThemeOverride = it },
+                )
             }
         }
     }
@@ -364,9 +356,9 @@ private fun SignedInApp(
                             isDarkTheme = isDarkTheme,
                             onDarkThemeChange = onDarkThemeChange,
                             aiAvailable = chatAvailable,
-                            // Cloud sync is a paid, web-only checkout: creating an account always
-                            // happens on the web, never in a native form — only "sign in" opens
-                            // the in-app sheet (for an account already paid for on the web).
+                            // Account creation is remotely gated (`signup_enabled`); when it's on
+                            // for a non-web platform, "Create account" still opens the web app
+                            // instead of a native form — only "sign in" opens the in-app sheet.
                             onOpenAccount = { mode ->
                                 if (mode == AuthMode.SIGN_UP) {
                                     val webAppUrl = ConfigManager.getConfig().webAppUrl

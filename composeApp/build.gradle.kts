@@ -227,12 +227,10 @@ buildConfig {
     // out of store builds if the gateway should not be reachable from them.
     field("SHEETS_GATEWAY_URL", schemaProp("SHEETS_GATEWAY_URL").orEmpty())
 
-    // Paid cloud sync (see SETUP.md "Paid cloud sync"). WEB_APP_URL is where a non-web platform
-    // sends people to sign up and pay — schema-specific, like the gateway URL, since tracker_1 and
-    // tracker_2 are separate hosting domains. BILLING_PRICE_PHP is display-only: the Cloud
-    // Function decides the real charged amount, never the client.
+    // WEB_APP_URL is where a non-web platform sends people to sign up (when `signup_enabled`
+    // allows it) — schema-specific, like the gateway URL, since tracker_1 and tracker_2 are
+    // separate hosting domains.
     field("WEB_APP_URL", schemaProp("WEB_APP_URL").orEmpty())
-    field("BILLING_PRICE_PHP", localProperties.getProperty("BILLING_PRICE_PHP").orEmpty())
 
     // Firebase web-app config (from the Firebase console `firebaseConfig`). None are secret —
     // access is enforced by Firebase Auth + firestore.rules.

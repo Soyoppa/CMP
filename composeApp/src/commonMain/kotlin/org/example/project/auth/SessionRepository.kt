@@ -1,6 +1,5 @@
 package org.example.project.auth
 
-import org.example.project.data.billing.BillingStore
 import org.example.project.data.device.DeviceData
 import org.example.project.data.settings.AccountDataEraser
 import org.example.project.data.sheets.SheetsAccessStore
@@ -21,7 +20,6 @@ class SessionRepository(
     private val device: DeviceData?,
     private val uploader: DeviceDataUploader?,
     private val sheetsAccess: SheetsAccessStore,
-    private val billing: BillingStore,
     private val eraser: AccountDataEraser,
 ) {
     /** False on the web, where every session needs an account. */
@@ -92,16 +90,6 @@ class SessionRepository(
         Session.start(user.copy(sheets = user.sheets.copy(enabled = enabled)))
     }
 
-    /**
-     * Re-reads whether this account has paid for cloud sync, e.g. while the paywall screen is
-     * polling after the user comes back from checkout. A no-op once already entitled.
-     */
-    suspend fun refreshBilling(): Result<Unit> = runCatching {
-        val user = Session.currentUser as? AppUser.Account ?: return@runCatching
-        if (user.isEntitled) return@runCatching
-        Session.start(user.copy(billing = billing.load(user.uid)))
-    }
-
     private suspend fun startAccount(user: AuthUser) {
         device?.setModeChosen(false)
         val notice = moveDeviceData(user.uid)
@@ -110,7 +98,6 @@ class SessionRepository(
                 uid = user.uid,
                 email = user.email,
                 sheets = sheetsAccess.load(user.uid),
-                billing = billing.load(user.uid),
             )
         )
         notice?.let(Session::post)
