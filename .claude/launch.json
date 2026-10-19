@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "wasmjs-dev",
-      "runtimeExecutable": "C:\\Users\\SOY\\Desktop\\KotlinProject\\gradlew.bat",
-      "runtimeArgs": [":composeApp:wasmJsBrowserDevelopmentRun"],
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", ".\\gradlew.bat", ":composeApp:wasmJsBrowserDevelopmentRun"],
       "port": 8080
     }
   ]
