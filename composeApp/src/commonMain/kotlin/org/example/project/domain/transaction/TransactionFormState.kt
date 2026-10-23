@@ -16,6 +16,8 @@ data class TransactionFormState(
     val paymentModes: List<String> = emptyList(),
     val selectedDate: String = "",
     val isPaid: Boolean = false,
+    /** Income-only: money moved between the user's own accounts, not new income. Locks [selectedCategory]. */
+    val isTransfer: Boolean = false,
     val showCategoryDropdown: Boolean = false,
     val showPaymentDropdown: Boolean = false,
     val isLoading: Boolean = false,
@@ -40,6 +42,11 @@ data class TransactionFormState(
                 amount.toDouble() > 0 &&
                 description.isNotBlank() &&
                 selectedDate.isNotBlank()
+
+    companion object {
+        /** Reserved pseudo-category reducer-assigned when [isTransfer] is on — not a user-editable list entry. */
+        const val TRANSFER_CATEGORY = "Transfer"
+    }
 }
 
 /**

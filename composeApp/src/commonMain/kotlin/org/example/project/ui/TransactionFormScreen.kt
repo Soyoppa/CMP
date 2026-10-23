@@ -216,6 +216,8 @@ fun TransactionFormScreen(
         remember(viewModel) { { viewModel.onEvent(TransactionFormEvent.PaymentModeSelected(it)) } }
     val onPaidChanged: (Boolean) -> Unit =
         remember(viewModel) { { viewModel.onEvent(TransactionFormEvent.IsPaidChanged(it)) } }
+    val onTransferChanged: (Boolean) -> Unit =
+        remember(viewModel) { { viewModel.onEvent(TransactionFormEvent.IsTransferChanged(it)) } }
     val onDateSelected: (String) -> Unit =
         remember(viewModel) { { viewModel.onEvent(TransactionFormEvent.DateChanged(it)) } }
     val onVoiceToggle: () -> Unit =
@@ -402,7 +404,8 @@ fun TransactionFormScreen(
                 placeholder = if (formState.categoryOptions.isEmpty()) "Add one" else "Optional",
                 selected = formState.selectedCategory,
                 isExpanded = formState.showCategoryDropdown,
-                isEnabled = !formState.isLoading,
+                // Locked to "Transfer" while the Transfer toggle is on — nothing else to pick.
+                isEnabled = !formState.isLoading && !formState.isTransfer,
                 accentColor = accentColor,
                 onToggle = onCategoryToggle,
                 leadingGlyph = categoryGlyphKind(formState.selectedCategory),
@@ -452,12 +455,21 @@ fun TransactionFormScreen(
         }
 
         if (schemaFeatures.showPaidToggle) {
-            PaidToggleRow(
-                isPaid = formState.isPaid,
-                isEnabled = !formState.isLoading,
-                accentColor = accentColor,
-                onPaidChanged = onPaidChanged,
-            )
+            if (formState.isIncome) {
+                TransferToggleRow(
+                    isTransfer = formState.isTransfer,
+                    isEnabled = !formState.isLoading,
+                    accentColor = accentColor,
+                    onTransferChanged = onTransferChanged,
+                )
+            } else {
+                PaidToggleRow(
+                    isPaid = formState.isPaid,
+                    isEnabled = !formState.isLoading,
+                    accentColor = accentColor,
+                    onPaidChanged = onPaidChanged,
+                )
+            }
         }
 
         SaveButton(
@@ -995,6 +1007,46 @@ private fun PaidToggleRow(
     accentColor: Color,
     onPaidChanged: (Boolean) -> Unit,
 ) {
+    LabeledToggleRow(
+        title = "Already paid",
+        subtitle = "Mark on if money has already left your wallet.",
+        checked = isPaid,
+        isEnabled = isEnabled,
+        accentColor = accentColor,
+        onCheckedChange = onPaidChanged,
+    )
+}
+
+/**
+ * Income-only counterpart to [PaidToggleRow]: marks the entry as money moved between the user's
+ * own accounts (e.g. wallet to bank) rather than real income, locking the category to "Transfer".
+ */
+@Composable
+private fun TransferToggleRow(
+    isTransfer: Boolean,
+    isEnabled: Boolean,
+    accentColor: Color,
+    onTransferChanged: (Boolean) -> Unit,
+) {
+    LabeledToggleRow(
+        title = "Transfer",
+        subtitle = "Mark on if this is money moved between your own accounts, not new income.",
+        checked = isTransfer,
+        isEnabled = isEnabled,
+        accentColor = accentColor,
+        onCheckedChange = onTransferChanged,
+    )
+}
+
+@Composable
+private fun LabeledToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    isEnabled: Boolean,
+    accentColor: Color,
+    onCheckedChange: (Boolean) -> Unit,
+) {
     val bounce = rememberPressBounce(pressedScale = 0.97f)
     Row(
         modifier = Modifier
@@ -1002,11 +1054,11 @@ private fun PaidToggleRow(
             .clip(AppShapes.field)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .toggleable(
-                value = isPaid,
+                value = checked,
                 enabled = isEnabled,
                 interactionSource = bounce.interactionSource,
                 indication = null,
-                onValueChange = onPaidChanged,
+                onValueChange = onCheckedChange,
             )
             .then(bounce.modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1014,18 +1066,18 @@ private fun PaidToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Already paid",
+                text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "Mark on if money has already left your wallet.",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Switch(
-            checked = isPaid,
+            checked = checked,
             onCheckedChange = null,
             enabled = isEnabled,
             colors = SwitchDefaults.colors(

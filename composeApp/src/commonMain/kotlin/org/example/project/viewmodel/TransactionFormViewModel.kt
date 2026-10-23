@@ -250,7 +250,8 @@ class TransactionFormViewModel(
             outflow = if (state.isIncome) 0.0 else amount,
             category = state.selectedCategory,
             modeOfPayment = state.selectedPaymentMode,
-            isPaid = state.isPaid,
+            // A transfer is money that has already moved, so it's implicitly settled.
+            isPaid = state.isTransfer || state.isPaid,
         )
     }
 

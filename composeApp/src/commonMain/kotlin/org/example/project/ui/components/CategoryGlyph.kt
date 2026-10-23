@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
  * carries the same colour coding as the legacy dot it replaces.
  */
 enum class CategoryGlyphKind {
-    HOME, FOOD, BOLT, CAR, PLANE, WALLET, COINS, GIFT, RECEIPT, CHURCH, SHIRT, USER, BOX, TAG
+    HOME, FOOD, BOLT, CAR, PLANE, WALLET, COINS, GIFT, RECEIPT, CHURCH, SHIRT, USER, BOX, TAG, TRANSFER
 }
 
 /** Resolves a (possibly free-form) category/source name to the closest glyph. Case-insensitive. */
@@ -35,6 +35,7 @@ fun categoryGlyphKind(name: String): CategoryGlyphKind {
     val n = name.lowercase()
     fun has(vararg keys: String) = keys.any { it in n }
     return when {
+        has("transfer") -> CategoryGlyphKind.TRANSFER
         has("food", "grocer", "market", "dining", "restaurant", "meal", "eat") -> CategoryGlyphKind.FOOD
         has("church", "peter", "tithe", "worship", "offering") -> CategoryGlyphKind.CHURCH
         has("cloth", "personal", "apparel", "shirt") -> CategoryGlyphKind.SHIRT
@@ -79,6 +80,7 @@ fun CategoryGlyph(
                 CategoryGlyphKind.USER -> drawUser(color, stroke)
                 CategoryGlyphKind.BOX -> drawBox(color, stroke)
                 CategoryGlyphKind.TAG -> drawTag(color, stroke)
+                CategoryGlyphKind.TRANSFER -> drawTransfer(color, stroke)
             }
         }
     }
@@ -175,6 +177,13 @@ private fun DrawScope.drawBox(c: Color, s: Stroke) = path(s, c) {
     lineTo(4f, 16.5f); lineTo(4f, 7.5f); close()
     moveTo(4f, 7.5f); lineTo(12f, 11.5f); lineTo(20f, 7.5f)
     moveTo(12f, 11.5f); lineTo(12f, 20.5f)
+}
+
+private fun DrawScope.drawTransfer(c: Color, s: Stroke) = path(s, c) {
+    moveTo(4f, 8f); lineTo(17f, 8f)
+    moveTo(13.5f, 4.5f); lineTo(17f, 8f); lineTo(13.5f, 11.5f)
+    moveTo(20f, 16f); lineTo(7f, 16f)
+    moveTo(10.5f, 12.5f); lineTo(7f, 16f); lineTo(10.5f, 19.5f)
 }
 
 private fun DrawScope.drawTag(c: Color, s: Stroke) {

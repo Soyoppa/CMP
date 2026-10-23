@@ -11,6 +11,8 @@ sealed interface TransactionFormEvent {
     data class PaymentModeSelected(val paymentMode: String) : TransactionFormEvent
     data class TransactionTypeChanged(val isIncome: Boolean) : TransactionFormEvent
     data class IsPaidChanged(val isPaid: Boolean) : TransactionFormEvent
+    /** Income-only: marks the entry as money moved between the user's own accounts. */
+    data class IsTransferChanged(val isTransfer: Boolean) : TransactionFormEvent
     data object CategoryDropdownToggled : TransactionFormEvent
     data object PaymentDropdownToggled : TransactionFormEvent
     data object FormSubmitted : TransactionFormEvent
