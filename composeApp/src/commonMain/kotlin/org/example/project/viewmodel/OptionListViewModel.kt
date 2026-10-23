@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.example.project.AppContainer
-import org.example.project.data.ledger.LedgerSource
 import org.example.project.domain.config.RenameOptionUseCase
 import org.example.project.model.OptionList
 import org.example.project.repository.ConfigRepository
@@ -31,7 +30,7 @@ data class OptionListUiState(
     val isSaving: Boolean = false,
     /** The last add / rename / delete failure; cleared by the next edit. */
     val error: String? = null,
-    /** Renaming also relabels past transactions (not on the household sheet, which owns its labels). */
+    /** Renaming also relabels past transactions. */
     val renamesPastTransactions: Boolean = true,
 ) {
     val canAdd: Boolean get() = draft.isNotBlank() && !isSaving
@@ -64,12 +63,9 @@ class OptionListViewModel(
     private val config: ConfigRepository = AppContainer.session().config,
     private val renameOption: RenameOptionUseCase =
         AppContainer.session().let { RenameOptionUseCase(it.config, it.ledger) },
-    renamesPastTransactions: Boolean = AppContainer.session().user.ledgerSource != LedgerSource.SHEETS,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        OptionListUiState(tabs = tabs, renamesPastTransactions = renamesPastTransactions)
-    )
+    private val _uiState = MutableStateFlow(OptionListUiState(tabs = tabs))
     val uiState: StateFlow<OptionListUiState> = _uiState.asStateFlow()
 
     init {

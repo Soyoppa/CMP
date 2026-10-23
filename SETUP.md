@@ -39,8 +39,12 @@ The build fails loudly when a required key is missing.
 | Who | Ledger | Budgets / lists |
 |---|---|---|
 | Mobile without an account | This phone (app-private files on Android, NSUserDefaults on iOS) | This phone |
-| Any account (mobile or web — the web always requires one) | `users/{uid}/transactions` in Firestore | `users/{uid}/budgets/{cut-off}` and `users/{uid}/settings/*` |
-| Account with the developer Sheets switch on | Household Google Sheet via the gateway | Firestore, as above |
+| Any account (mobile or web — the web always requires one), including Sheets-granted ones | `users/{uid}/transactions` in Firestore | `users/{uid}/budgets/{cut-off}` and `users/{uid}/settings/*` |
+
+A Sheets-granted account's ledger lives in Firestore exactly like every other account's — the
+household Google Sheet is a **read-only mirror** `apps-script/sheets-gateway.gs` pulls from
+Firestore on its own (a 6-hourly trigger, plus a manual "Sync to sheet now" in Settings →
+Developer). The app never reads or writes the sheet.
 
 - Categories, income sources, payment modes and budgets start **empty** — users create, rename and delete their own.
 - When a phone user signs in or creates an account, everything on the phone is uploaded to the account (lists merged, missing budgets copied, transactions written under their own ids so a retry never duplicates them), then cleared from the phone.
@@ -50,22 +54,22 @@ The build fails loudly when a required key is missing.
 ## 4. Granting Sheets access (developer only)
 
 The household sheet is a developer option, invisible to everyone else: the **Developer** section
-in Settings (with the "Household sheet ledger" switch) only appears for accounts holding a grant.
-It is reachable only through `apps-script/sheets-gateway.gs`, which verifies the caller's Firebase
-ID token and an allow-list. To grant an account:
+in Settings (with the "Sync to sheet now" button) only appears for accounts holding a grant. The
+sheet itself is reachable only through `apps-script/sheets-gateway.gs`, which verifies the caller's
+Firebase ID token and an allow-list before running a sync on their behalf. To grant an account:
 
 1. Find the user's **uid** in Firebase console → Authentication.
 2. In Firestore, create document `users/{uid}/access/ledger` with field `source` = `"sheets"`.
    Clients can't write this path, so nobody can grant it to themselves.
-3. Add the same uid to the gateway's `ALLOWED_UIDS` script property.
-4. In the app, Settings → Developer → "Household sheet ledger" switches that account between the
-   sheet and its own cloud ledger (stored at `users/{uid}/settings/developer`; on by default once granted).
+3. Add the same uid to the gateway's `ALLOWED_UIDS` script property — this both lets that account
+   trigger a manual sync and includes their Firestore ledger in what gets mirrored into the sheet.
 
-Deploying the gateway (once per spreadsheet) is described at the top of
-`apps-script/sheets-gateway.gs`. After updating the script (e.g. to get the `delete` action used by
-the Transactions screen), deploy a **new version of the existing deployment** so the `/exec` URL
-stays the same. Afterwards, remove "Anyone with the link" sharing from the sheet —
-the app no longer uses a Sheets API key.
+Deploying the gateway (once per spreadsheet), its script properties and the one-time
+`setUpSyncTrigger` run are described at the top of `apps-script/sheets-gateway.gs`; its OAuth
+scopes live in `apps-script/appsscript.json` (paste into the project's manifest). After updating
+the script, deploy a **new version of the existing deployment** so the `/exec` URL stays the same.
+Afterwards, remove "Anyone with the link" sharing from the sheet — the app no longer uses a Sheets
+API key, and nothing but the gateway script itself should be able to read or write it.
 
 ## 5. Free app, feature flags for later
 

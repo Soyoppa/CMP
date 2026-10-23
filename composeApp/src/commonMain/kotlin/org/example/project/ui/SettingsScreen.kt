@@ -191,21 +191,18 @@ fun SettingsScreen(
         // Only accounts the project owner granted the household sheet ever see this.
         if (uiState.sheetsGranted) {
             SettingsSection(title = "Developer") {
-                SwitchRow(
-                    title = "Household sheet ledger",
-                    subtitle = if (uiState.sheetsEnabled) "Transactions read from and save to the household Google Sheet."
-                    else "Transactions use this account's cloud ledger.",
-                    checked = uiState.sheetsEnabled,
-                    enabled = !uiState.isSwitchingSheets,
-                    onCheckedChange = { viewModel.onEvent(SettingsEvent.SheetsToggled(it)) },
+                Text(
+                    text = "The household sheet mirrors this account's cloud ledger automatically every 6 hours.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TestActionButton(
-                    label = "Test read",
-                    isLoading = uiState.isTestingRead,
+                    label = "Sync to sheet now",
+                    isLoading = uiState.isSyncingSheet,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { viewModel.onEvent(SettingsEvent.TestReadClicked) },
+                    onClick = { viewModel.onEvent(SettingsEvent.SyncSheetClicked) },
                 )
-                ResultCard(result = uiState.readResult)
+                ResultCard(result = uiState.syncResult)
             }
         }
 

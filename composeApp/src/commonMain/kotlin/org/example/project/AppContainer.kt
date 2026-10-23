@@ -13,9 +13,7 @@ import org.example.project.data.device.DeviceData
 import org.example.project.data.device.createDeviceStore
 import org.example.project.data.firestore.FirestoreRestClient
 import org.example.project.data.ledger.FirestoreLedgerDataSource
-import org.example.project.data.ledger.LedgerSource
 import org.example.project.data.settings.AccountDataEraser
-import org.example.project.data.sheets.SheetDataSourceFactory
 import org.example.project.data.sheets.SheetsAccessStore
 import org.example.project.data.sheets.SheetsGatewayClient
 import org.example.project.data.sync.DeviceDataUploader
@@ -25,11 +23,14 @@ import org.example.project.repository.LedgerRepository
 /**
  * The repositories of one session, all bound to where that session's data lives:
  *
- * | session                  | ledger            | lists & budgets |
- * |--------------------------|-------------------|-----------------|
- * | [AppUser.Device]         | this phone        | this phone      |
- * | [AppUser.Account]        | Firestore         | Firestore       |
- * | account with Sheets on   | household sheet   | Firestore       |
+ * | session                   | ledger    | lists & budgets |
+ * |---------------------------|-----------|-----------------|
+ * | [AppUser.Device]          | this phone| this phone      |
+ * | [AppUser.Account]         | Firestore | Firestore       |
+ *
+ * An account granted the household sheet still reads/writes Firestore like any other account —
+ * the sheet is a one-way mirror the Apps Script gateway pulls from Firestore on its own (see
+ * `apps-script/sheets-gateway.gs`), not a second ledger backend the app talks to.
  *
  * Built once per session and shared by every screen, so an edit on one screen is seen by all.
  */
@@ -59,6 +60,11 @@ object AppContainer {
     val deviceData: DeviceData? by lazy { createDeviceStore()?.let(::DeviceData) }
 
     val aiRepository: AiRepository by lazy { AiRepository() }
+
+    /** Triggers an immediate household-sheet mirror sync; see Settings → Developer. */
+    val sheetsGatewayClient: SheetsGatewayClient by lazy {
+        SheetsGatewayClient(idToken = { authProvider.idToken(forceRefresh = false) })
+    }
 
     val sessionRepository: SessionRepository by lazy {
         SessionRepository(
@@ -96,11 +102,7 @@ object AppContainer {
                 SessionGraph(user, profile, LedgerRepository(device.ledger), ConfigRepository(device.config, profile))
             }
             is AppUser.Account -> {
-                val ledger = if (user.ledgerSource == LedgerSource.SHEETS) {
-                    SheetDataSourceFactory.create(SheetsGatewayClient(idToken = { authProvider.idToken(forceRefresh = false) }))
-                } else {
-                    FirestoreLedgerDataSource(firestore, user.uid)
-                }
+                val ledger = FirestoreLedgerDataSource(firestore, user.uid)
                 SessionGraph(user, profile, LedgerRepository(ledger), ConfigRepository(CloudConfigStore(firestore, user.uid), profile))
             }
         }

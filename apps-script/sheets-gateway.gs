@@ -1,28 +1,38 @@
 /**
- * Sheets gateway — the only way the app reads or writes the household Google Sheet.
+ * Sheets gateway — mirrors granted accounts' Firestore ledgers into this household sheet.
  *
- * Replaces the old API-key reads + open /exec writes. The spreadsheet can (and should) now be
- * PRIVATE: this script runs as the owner and serves only callers that present a valid Firebase
- * ID token for an allow-listed account. Nothing secret ships in the app.
+ * The sheet is a READ-ONLY MIRROR. The app never reads or writes it — every account always uses
+ * its own Firestore ledger (see CLAUDE.md "Architecture" / `AppContainer.kt`). This script is the
+ * only thing that touches the sheet's data rows, replacing them wholesale on every sync:
+ *   1. A time-based trigger runs syncFromFirestore() every 6 hours (set up once, see §4 below).
+ *   2. The app's Settings -> Developer -> "Sync to sheet now" button calls doPost with
+ *      { action: "sync" } to run the same sync immediately, for an authenticated granted account.
+ * Editing the sheet by hand does nothing useful — the next sync overwrites the data rows.
  *
  * Setup (once per spreadsheet):
  *   1. Sheet -> Extensions -> Apps Script. Paste this file as Code.gs.
- *   2. Project Settings -> Script properties:
- *        SCHEMA            tracker_1 | tracker_2
- *        SHEET_TAB         tab the ledger lives in, e.g. Data Dump
- *        FIREBASE_API_KEY  the Firebase web API key (same as the app's FIREBASE_API_KEY)
- *        ALLOWED_UIDS      comma-separated Firebase uids allowed to use the sheet
- *      Use the same uids you granted in Firestore (users/{uid}/access/ledger).
- *   3. Deploy -> New deployment -> Web app: Execute as "Me", Who has access "Anyone".
+ *   2. Project Settings -> check "Show appsscript.json manifest file in editor", then replace its
+ *      contents with apps-script/appsscript.json from this repo (declares the OAuth scopes below).
+ *   3. Project Settings -> Script properties:
+ *        SCHEMA              tracker_1 | tracker_2
+ *        SHEET_TAB           tab the mirrored rows go in, e.g. Data Dump
+ *        FIREBASE_API_KEY    the Firebase web API key (same as the app's FIREBASE_API_KEY)
+ *        FIREBASE_PROJECT_ID the Firebase project id (same as the app's FIREBASE_PROJECT_ID)
+ *        ALLOWED_UIDS        comma-separated Firebase uids whose ledgers get mirrored, and who
+ *                             may trigger a manual sync from the app
+ *      Use the same uids you granted in Firestore (users/{uid}/access/ledger). The script runs as
+ *      you (Execute as "Me"), so your Google account needs read access to this Firebase project's
+ *      Firestore (Owner/Editor already has it; otherwise grant "Cloud Datastore Viewer").
+ *   4. Set up the timer once: run setUpSyncTrigger from the Apps Script editor (Run menu), approve
+ *      the permissions prompt. It installs a 6-hourly trigger and replaces any older one.
+ *   5. Deploy -> New deployment -> Web app: Execute as "Me", Who has access "Anyone".
  *      ("Anyone" only means the URL is reachable; every request is authenticated below.)
- *   4. Put the /exec URL in local.properties as <schema>.SHEETS_GATEWAY_URL.
- *   5. Share settings: remove "Anyone with the link" from the spreadsheet.
+ *   6. Put the /exec URL in local.properties as <schema>.SHEETS_GATEWAY_URL.
+ *   7. Share settings: remove "Anyone with the link" from the spreadsheet.
  *
- * Protocol: POST, body = JSON text { idToken, action, ... }. Responses are JSON:
- *   { success: true, rows: [[...], ...] }        for action "list"  (header row included)
- *   { success: true }                             for action "append"
- *   { success: true }                             for action "delete" { row, expectDate, expectDescription }
- *   { success: false, error: "..." }              on any failure
+ * Protocol: POST, body = JSON text { idToken, action }. Responses are JSON:
+ *   { success: true, synced: <rows written>, at: <ISO timestamp> }   for action "sync"
+ *   { success: false, error: "..." }                                 on any failure
  */
 
 function doPost(e) {
@@ -31,21 +41,8 @@ function doPost(e) {
     var caller = verifyCaller(req.idToken);
     if (!caller) return jsonOut({ success: false, error: 'Unauthorized' });
 
-    var props = PropertiesService.getScriptProperties();
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(props.getProperty('SHEET_TAB'));
-    if (!sheet) return jsonOut({ success: false, error: 'Ledger tab not found' });
-
-    if (req.action === 'list') {
-      return jsonOut({ success: true, rows: sheet.getDataRange().getDisplayValues() });
-    }
-    if (req.action === 'append') {
-      var row = props.getProperty('SCHEMA') === 'tracker_2' ? tracker2Row(req) : tracker1Row(req);
-      if (!row) return jsonOut({ success: false, error: 'Invalid transaction' });
-      sheet.appendRow(row);
-      return jsonOut({ success: true });
-    }
-    if (req.action === 'delete') {
-      return jsonOut(deleteRow(sheet, req));
+    if (req.action === 'sync') {
+      return jsonOut(syncFromFirestore());
     }
     return jsonOut({ success: false, error: 'Unknown action' });
   } catch (err) {
@@ -61,15 +58,24 @@ function doGet() {
 }
 
 /**
+ * Run once from the Apps Script editor (Run menu) to install the time-based sync trigger.
+ * Safe to re-run: it removes any sync trigger this project already has first.
+ */
+function setUpSyncTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncFromFirestore') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncFromFirestore').timeBased().everyHours(6).create();
+}
+
+/**
  * Validates the Firebase ID token server-side via Identity Toolkit (accounts:lookup rejects
  * forged/expired tokens) and checks the uid against ALLOWED_UIDS. Returns the uid or null.
  */
 function verifyCaller(idToken) {
   if (!idToken || typeof idToken !== 'string') return null;
   var props = PropertiesService.getScriptProperties();
-  var allowed = (props.getProperty('ALLOWED_UIDS') || '').split(',')
-    .map(function (s) { return s.trim(); })
-    .filter(function (s) { return s; });
+  var allowed = allowedUids(props);
 
   var resp = UrlFetchApp.fetch(
     'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + props.getProperty('FIREBASE_API_KEY'),
@@ -81,22 +87,81 @@ function verifyCaller(idToken) {
   return uid && allowed.indexOf(uid) >= 0 ? uid : null;
 }
 
+function allowedUids(props) {
+  return (props.getProperty('ALLOWED_UIDS') || '').split(',')
+    .map(function (s) { return s.trim(); })
+    .filter(function (s) { return s; });
+}
+
 /**
- * Deletes one data row, but only if it still holds what the client saw (date in column A,
- * description in column B). If the sheet was edited since the client read it, rows may have
- * shifted — refusing then guarantees we never delete the wrong transaction.
+ * Pulls every allow-listed account's `users/{uid}/transactions` from Firestore, maps each row to
+ * this schema's columns, sorts by date and replaces the sheet's data rows wholesale (header kept).
+ * Called by the 6-hourly trigger and by doPost's "sync" action alike.
  */
-function deleteRow(sheet, req) {
-  var row = Number(req.row);
-  if (!(row >= 2 && row <= sheet.getLastRow() && Math.floor(row) === row)) {
-    return { success: false, error: 'Row changed' };
+function syncFromFirestore() {
+  var props = PropertiesService.getScriptProperties();
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(props.getProperty('SHEET_TAB'));
+  if (!sheet) throw new Error('Ledger tab not found');
+
+  var schema = props.getProperty('SCHEMA');
+  var projectId = props.getProperty('FIREBASE_PROJECT_ID');
+  var toRow = schema === 'tracker_2' ? tracker2Row : tracker1Row;
+
+  var rows = [];
+  allowedUids(props).forEach(function (uid) {
+    fetchTransactions(projectId, uid).forEach(function (doc) {
+      var row = toRow(docFields(doc));
+      if (row) rows.push(row);
+    });
+  });
+  // ISO "YYYY-MM-DD" sorts correctly as plain strings; column A is always the date in both schemas.
+  rows.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).clearContent();
+  if (rows.length > 0) sheet.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+
+  var at = new Date().toISOString();
+  sheet.getRange(1, 1).setNote('Last synced from Firestore: ' + at);
+  return { success: true, synced: rows.length, at: at };
+}
+
+/** One account's transactions via the Firestore REST API, paginated. Runs as the script owner. */
+function fetchTransactions(projectId, uid) {
+  var docs = [];
+  var pageToken = null;
+  do {
+    var url = 'https://firestore.googleapis.com/v1/projects/' + projectId +
+      '/databases/(default)/documents/users/' + encodeURIComponent(uid) + '/transactions?pageSize=300' +
+      (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+    var resp = UrlFetchApp.fetch(url, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true,
+    });
+    if (resp.getResponseCode() !== 200) {
+      console.error('fetchTransactions failed for ' + uid, resp.getContentText());
+      break;
+    }
+    var body = JSON.parse(resp.getContentText());
+    docs = docs.concat(body.documents || []);
+    pageToken = body.nextPageToken || null;
+  } while (pageToken);
+  return docs;
+}
+
+/** Firestore REST documents nest typed values under `fields`; flattens to plain JS values. */
+function docFields(doc) {
+  var out = {};
+  var fields = doc.fields || {};
+  for (var key in fields) {
+    var v = fields[key];
+    if ('stringValue' in v) out[key] = v.stringValue;
+    else if ('doubleValue' in v) out[key] = v.doubleValue;
+    else if ('integerValue' in v) out[key] = Number(v.integerValue);
+    else if ('booleanValue' in v) out[key] = v.booleanValue;
   }
-  var cells = sheet.getRange(row, 1, 1, 2).getDisplayValues()[0];
-  var same = String(cells[0]).trim() === String(req.expectDate || '').trim() &&
-             String(cells[1]).trim() === String(req.expectDescription || '').trim();
-  if (!same) return { success: false, error: 'Row changed' };
-  sheet.deleteRow(row);
-  return { success: true };
+  return out;
 }
 
 /** tracker_1: Date | Description | Inflow | Outflow | Category | Mode | Paid | Remarks */
@@ -105,8 +170,8 @@ function tracker1Row(r) {
   return [
     safeText(r.date),
     safeText(r.description),
-    safeNumber(r.inflow),
-    safeNumber(r.outflow),
+    typeof r.inflow === 'number' && r.inflow > 0 ? r.inflow : '',
+    typeof r.outflow === 'number' && r.outflow > 0 ? r.outflow : '',
     safeText(r.category),
     safeText(r.modeOfPayment),
     r.isPaid === true ? 'TRUE' : 'FALSE',
@@ -116,14 +181,17 @@ function tracker1Row(r) {
 
 /** tracker_2: Date | Description | Amount (signed, "₱") | Credit Card | c/o */
 function tracker2Row(r) {
-  var amt = Number(r.amount);
-  if (!r.date || !r.description || isNaN(amt)) return null;
+  if (!r.date || !r.description) return null;
+  var outflow = typeof r.outflow === 'number' ? r.outflow : 0;
+  var inflow = typeof r.inflow === 'number' ? r.inflow : 0;
+  var amt = outflow > 0 ? outflow : -inflow;
+  if (amt === 0) return null;
   return [
     safeText(r.date),
     safeText(r.description),
     safeText((amt < 0 ? '-₱' : '₱') + Math.abs(amt).toLocaleString('en-US')),
-    safeText(r.creditCard),
-    safeText(r.careOf)
+    safeText(r.modeOfPayment),
+    safeText(r.category)
   ];
 }
 
@@ -136,13 +204,6 @@ function safeText(v) {
   if (s.length > 1000) s = s.substring(0, 1000);
   if (/^[=+\-@\t\r\n]/.test(s)) s = "'" + s;
   return s;
-}
-
-/** Coerces numeric fields to real numbers (also blocks formula injection via amounts). */
-function safeNumber(v) {
-  if (v == null || v === '') return '';
-  var n = Number(String(v).replace(/,/g, ''));
-  return isNaN(n) ? '' : n;
 }
 
 function jsonOut(obj) {
