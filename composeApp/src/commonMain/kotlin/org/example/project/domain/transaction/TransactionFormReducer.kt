@@ -99,6 +99,7 @@ object TransactionFormReducer {
                     description = safeDescription,
                     isIncome = nextIsIncome,
                     selectedCategory = event.category ?: state.selectedCategory,
+                    selectedPaymentMode = event.modeOfPayment ?: state.selectedPaymentMode,
                     // Transfer only applies to income; a voice-dictated expense clears it.
                     isTransfer = state.isTransfer && nextIsIncome,
                 )

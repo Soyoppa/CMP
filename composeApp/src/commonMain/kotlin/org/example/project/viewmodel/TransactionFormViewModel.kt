@@ -139,8 +139,9 @@ class TransactionFormViewModel(
     }
 
     /**
-     * Local-first: parse amount/description/income + a best-effort category from the transcript.
-     * Only when the category is still unknown do we spend an AI round-trip to classify it.
+     * Local-first: parse amount/description/income + a best-effort category and payment mode from
+     * the transcript. Only when the category is still unknown do we spend an AI round-trip to
+     * classify it — payment mode has no AI fallback, it just stays whatever was already selected.
      */
     private suspend fun applyTranscript(transcript: String) {
         // First pass detects the income/expense cue so we can pick the correct category list.
@@ -148,7 +149,10 @@ class TransactionFormViewModel(
         val income = profile.showIncomeOption && (probe.isIncome ?: _formState.value.isIncome)
         val options = with(_formState.value) { if (income) incomeCategories else expenseCategories }
 
-        val parsed = VoiceTransactionParser.parse(transcript, options, profile.showIncomeOption)
+        val parsed = VoiceTransactionParser.parse(
+            transcript, options, profile.showIncomeOption,
+            paymentModeOptions = _formState.value.paymentModes,
+        )
 
         if (parsed.amount == null && parsed.description.isBlank()) {
             reduce(TransactionFormEvent.VoiceStatusChanged(VoiceStatus.Idle))
@@ -162,6 +166,7 @@ class TransactionFormViewModel(
                 description = parsed.description,
                 category = parsed.category,
                 isIncome = probe.isIncome,
+                modeOfPayment = parsed.modeOfPayment,
             )
         )
 

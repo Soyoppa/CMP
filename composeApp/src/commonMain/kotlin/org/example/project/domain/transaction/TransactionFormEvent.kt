@@ -42,6 +42,7 @@ sealed interface TransactionFormEvent {
         val description: String,
         val category: String?,
         val isIncome: Boolean?,
+        val modeOfPayment: String? = null,
     ) : TransactionFormEvent
 
     /** ViewModel-internal: token cost of the voice add, for the per-add usage readout. */

@@ -67,6 +67,22 @@ class TransactionFormReducerTest {
     }
 
     @Test
+    fun voiceResultAppliesAMatchedPaymentModeButKeepsTheExistingOneWhenUnmatched() {
+        val withMode = reduce(
+            TransactionFormEvent.VoiceResultApplied(
+                amount = null, description = "coffee", category = null, isIncome = null, modeOfPayment = "Gcash",
+            ),
+        )
+        assertEquals("Gcash", withMode.selectedPaymentMode)
+
+        val unmatched = reduce(
+            TransactionFormEvent.PaymentModeSelected("Cash"),
+            TransactionFormEvent.VoiceResultApplied(amount = null, description = "coffee", category = null, isIncome = null),
+        )
+        assertEquals("Cash", unmatched.selectedPaymentMode)
+    }
+
+    @Test
     fun validityRequiresPositiveAmountDescriptionAndDate() {
         assertFalse(empty.isValid)
         val valid = empty.copy(amount = "10", description = "Coffee", selectedDate = "3/1/2026")

@@ -12,6 +12,8 @@ data class ParsedVoiceTransaction(
     val description: String,
     val category: String?,
     val isIncome: Boolean?,
+    /** Null when no spoken word obviously matches one of the account's payment modes. */
+    val modeOfPayment: String? = null,
 )
 
 /**
@@ -61,11 +63,14 @@ object VoiceTransactionParser {
      * @param transcript raw recognized speech.
      * @param categoryOptions the active schema's category labels, used for a best-effort keyword match.
      * @param incomeKeywordDetection when false (schema has no income concept) [isIncome] stays null.
+     * @param paymentModeOptions the account's saved payment modes (e.g. bank/wallet names), matched
+     * the same best-effort way as [categoryOptions].
      */
     fun parse(
         transcript: String,
         categoryOptions: List<String>,
         incomeKeywordDetection: Boolean = true,
+        paymentModeOptions: List<String> = emptyList(),
     ): ParsedVoiceTransaction {
         // Cap the raw transcript before any processing — prevents unbounded regex work and
         // limits the string length that eventually reaches the AI prompt / description field.
@@ -75,7 +80,8 @@ object VoiceTransactionParser {
 
         val amount = extractAmount(lower)
         val isIncome = if (incomeKeywordDetection) detectIncome(lower) else null
-        val category = matchCategory(lower, categoryOptions)
+        val category = matchOption(lower, categoryOptions)
+        val modeOfPayment = matchOption(lower, paymentModeOptions)
         val description = buildDescription(normalized, amount, category)
 
         return ParsedVoiceTransaction(
@@ -83,6 +89,7 @@ object VoiceTransactionParser {
             description = description,
             category = category,
             isIncome = isIncome,
+            modeOfPayment = modeOfPayment,
         )
     }
 
@@ -100,8 +107,8 @@ object VoiceTransactionParser {
         return null
     }
 
-    /** Best-effort: the spoken text contains a category name (or a category name contains a spoken word). */
-    private fun matchCategory(lower: String, options: List<String>): String? {
+    /** Best-effort: the spoken text contains an option's name (or vice versa) — used for categories and payment modes alike. */
+    private fun matchOption(lower: String, options: List<String>): String? {
         // Exact phrase hit first ("groceries" → "Groceries").
         options.firstOrNull { it.lowercase() in lower }?.let { return it }
         // Token overlap for multi-word categories ("eating out" ↔ "ate out").
