@@ -8,8 +8,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.example.project.AppContainer
@@ -89,9 +87,14 @@ class TransactionFormViewModel(
     private fun observeOptions() {
         viewModelScope.launch { config.ensureLoaded() }
         viewModelScope.launch {
-            config.state.map { it.config }.distinctUntilChanged().collect { c ->
+            // Collecting starts immediately against the StateFlow's current value — which is the
+            // default empty UserConfig() until ensureLoaded()'s Firestore/device read finishes.
+            // appliedLastUsed must not be consumed by that first, still-empty emission, or the
+            // real last-used values arriving a moment later are never applied.
+            config.state.collect { configState ->
+                val c = configState.config
                 reduce(TransactionFormEvent.OptionsLoaded(c.expenseCategories, c.incomeCategories, c.paymentModes))
-                if (!appliedLastUsed) {
+                if (!appliedLastUsed && !configState.isLoading) {
                     appliedLastUsed = true
                     _formState.update { state ->
                         state.copy(
