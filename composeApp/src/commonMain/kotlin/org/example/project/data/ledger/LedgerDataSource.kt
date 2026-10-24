@@ -6,13 +6,10 @@ import org.example.project.model.Transaction
  * Where a session's ledger lives.
  *  - [DEVICE]: this phone's storage — mobile users without an account.
  *  - [CLOUD]: the account's own Firestore collection — every account (always on the web).
- *
- * Accounts granted the household sheet (see
- * [org.example.project.data.sheets.SheetsAccessStore]) still use [CLOUD] like everyone else — the
- * sheet is a read-only mirror the Apps Script gateway keeps in sync from Firestore, not something
- * the app reads or writes to directly.
+ *  - [SHEETS]: the household Google Sheet — a developer-only option for accounts granted it in
+ *    the Firebase console (see [org.example.project.data.sheets.SheetsAccessStore]).
  */
-enum class LedgerSource { DEVICE, CLOUD }
+enum class LedgerSource { DEVICE, CLOUD, SHEETS }
 
 /** A label column that can be renamed across the whole ledger. */
 enum class LabelField { CATEGORY, PAYMENT_MODE }

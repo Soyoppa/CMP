@@ -10,24 +10,24 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.example.project.config.ConfigManager
 import org.example.project.data.firestore.defaultHttpClient
+import org.example.project.data.ledger.AddTransactionResult
+import org.example.project.data.ledger.LedgerEntry
 import org.example.project.util.UserFacingException
 
-data class SheetSyncResult(val rowsSynced: Int, val syncedAt: String?)
-
 /**
- * Talks to the household sheet's Apps Script gateway (apps-script/sheets-gateway.gs) — just to
- * trigger an immediate mirror sync on demand. The gateway itself also runs this on a time-based
- * trigger (every 6 hours); this is the manual "sync now" the Settings screen offers granted
- * accounts.
+ * Talks to the household sheet through the Apps Script gateway (apps-script/sheets-gateway.gs).
  *
  * Every request carries the caller's Firebase ID token; the gateway verifies it server-side and
  * checks the uid against its allow-list, so the spreadsheet itself stays private and the app
@@ -44,21 +44,42 @@ class SheetsGatewayClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Pulls this account's (and every other granted account's) Firestore ledger into the sheet now. */
-    suspend fun forceSync(): SheetSyncResult {
-        val reply = call("sync")
-        return SheetSyncResult(
-            rowsSynced = reply["synced"]?.jsonPrimitive?.intOrNull ?: 0,
-            syncedAt = reply["at"]?.jsonPrimitive?.contentOrNull,
-        )
+    /** Every row of the ledger tab as displayed text, header row included. */
+    suspend fun readRows(): List<List<String>> {
+        val reply = call("list", emptyMap())
+        return (reply["rows"] as? JsonArray).orEmpty().map { row ->
+            row.jsonArray.map { cell -> cell.jsonPrimitive.contentOrNull.orEmpty() }
+        }
     }
 
-    private suspend fun call(action: String): JsonObject {
+    /** Appends one row; [fields] are the schema's column values (see the gateway script). */
+    suspend fun append(fields: Map<String, Any>): AddTransactionResult = try {
+        call("append", fields)
+        AddTransactionResult(success = true)
+    } catch (e: UserFacingException) {
+        AddTransactionResult(success = false, errorMessage = e.message)
+    }
+
+    /**
+     * Deletes the sheet row [entry] was read from. The gateway re-checks that the row still holds
+     * this entry's date and description first, so if the sheet was edited since the read (rows
+     * shifted) nothing is deleted and the user is asked to refresh.
+     */
+    suspend fun deleteRow(entry: LedgerEntry) {
+        val row = entry.id.toIntOrNull()?.takeIf { it >= 2 }
+            ?: throw UserFacingException("This transaction can't be deleted.")
+        call("delete", mapOf("row" to row, "expectDate" to entry.date, "expectDescription" to entry.description))
+    }
+
+    private suspend fun call(action: String, fields: Map<String, Any>): JsonObject {
         val url = gatewayUrl()
         if (url.isBlank()) throw UserFacingException("The shared sheet isn't configured on this build.")
         val token = idToken() ?: throw UserFacingException("Please sign in again.")
 
-        val body = JsonObject(mapOf("action" to JsonPrimitive(action), "idToken" to JsonPrimitive(token))).toString()
+        val body = JsonObject(
+            fields.mapValues { (_, value) -> value.toJson() } +
+                mapOf("action" to JsonPrimitive(action), "idToken" to JsonPrimitive(token))
+        ).toString()
 
         val response = try {
             val posted = http.post(url) { setBody(TextContent(body, ContentType.Text.Plain)) }
@@ -89,10 +110,26 @@ class SheetsGatewayClient(
             throw UserFacingException(
                 when (error) {
                     "Unauthorized" -> "This account doesn't have access to the shared sheet."
+                    "Row changed" -> "The sheet changed since it was loaded. Refresh and try again."
                     else -> "The shared sheet rejected the request: ${error ?: "unknown error"}"
                 }
             )
         }
         return reply
     }
+
+    private fun Any.toJson(): JsonElement = when (this) {
+        is String -> JsonPrimitive(this)
+        is Number -> JsonPrimitive(this)
+        is Boolean -> JsonPrimitive(this)
+        else -> JsonNull
+    }
 }
+
+/** Pairs each data row with its 1-based sheet row number (the header is row 1). */
+internal fun List<List<String>>.withSheetRowNumbers(): List<Pair<Int, List<String>>> =
+    drop(1).mapIndexed { index, row -> (index + 2) to row }
+
+/** Parses a sheet money cell like "₱2,950" or "-₱1,250"; blank/garbage reads as 0. */
+internal fun parseSheetAmount(raw: String?): Double =
+    raw?.replace("₱", "")?.replace(",", "")?.trim()?.toDoubleOrNull() ?: 0.0

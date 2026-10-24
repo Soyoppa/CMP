@@ -82,6 +82,14 @@ class SessionRepository(
         Session.end()
     }
 
+    /** The developer switch: read the ledger from the household sheet instead of the cloud. */
+    suspend fun setSheetsEnabled(enabled: Boolean): Result<Unit> = runCatching {
+        val user = Session.currentUser as? AppUser.Account ?: throw UserFacingException("You're not signed in.")
+        if (!user.sheets.granted) throw UserFacingException("This account can't use the household sheet.")
+        sheetsAccess.setEnabled(user.uid, enabled)
+        Session.start(user.copy(sheets = user.sheets.copy(enabled = enabled)))
+    }
+
     private suspend fun startAccount(user: AuthUser) {
         device?.setModeChosen(false)
         val notice = moveDeviceData(user.uid)

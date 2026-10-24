@@ -31,6 +31,7 @@ class OptionListViewModelTest {
         tabs = listOf(OptionList.EXPENSE_CATEGORIES, OptionList.INCOME_CATEGORIES),
         config = config,
         renameOption = RenameOptionUseCase(config, ledger),
+        renamesPastTransactions = true,
     )
 
     @BeforeTest

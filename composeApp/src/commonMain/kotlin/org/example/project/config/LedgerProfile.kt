@@ -2,6 +2,8 @@ package org.example.project.config
 
 import org.example.project.auth.AppUser
 import org.example.project.auth.Session
+import org.example.project.data.ledger.LedgerSource
+import org.example.project.data.sheets.SheetDataSourceFactory
 import org.example.project.model.CareOfCategory
 import org.example.project.model.IncomeCategory
 import org.example.project.model.OptionList
@@ -16,8 +18,8 @@ import org.example.project.model.UserConfig
  * strings.
  *
  * Every real user gets [STANDARD]: no built-in options (they create their own) and one budget
- * line per expense category. The household-sheet profiles exist only for accounts granted the
- * household sheet mirror, so their categories line up with what the mirrored sheet expects.
+ * line per expense category. The household-sheet profiles exist only for the developer-only
+ * Sheets ledger, whose rows must use the sheet's own vocabulary.
  */
 data class LedgerProfile(
     val showIncomeOption: Boolean,
@@ -43,14 +45,10 @@ data class LedgerProfile(
         }
 
     companion object {
-        const val SCHEMA_TRACKER_1 = "tracker_1"
-        const val SCHEMA_TRACKER_2 = "tracker_2"
-
         fun current(): LedgerProfile = forUser(Session.currentUser)
 
-        /** Granted accounts keep the household vocabulary even though their ledger is Firestore. */
         fun forUser(user: AppUser?): LedgerProfile =
-            if (user is AppUser.Account && user.sheets.granted) forSheetSchema(ConfigManager.getConfig().sheetSchema)
+            if (user?.ledgerSource == LedgerSource.SHEETS) forSheetSchema(ConfigManager.getConfig().sheetSchema)
             else STANDARD
 
         val STANDARD = LedgerProfile(
@@ -61,7 +59,7 @@ data class LedgerProfile(
         )
 
         fun forSheetSchema(schema: String): LedgerProfile = when (schema) {
-            SCHEMA_TRACKER_1 -> LedgerProfile(
+            SheetDataSourceFactory.SCHEMA_TRACKER_1 -> LedgerProfile(
                 showIncomeOption = true,
                 showPaidToggle = true,
                 categoryLabel = "Category",
@@ -73,7 +71,7 @@ data class LedgerProfile(
                 ),
                 fixedBuckets = SpendingBuckets.HOUSEHOLD,
             )
-            SCHEMA_TRACKER_2 -> LedgerProfile(
+            SheetDataSourceFactory.SCHEMA_TRACKER_2 -> LedgerProfile(
                 showIncomeOption = false,
                 showPaidToggle = false,
                 categoryLabel = "Care-of",

@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import org.example.project.config.LedgerProfile
 import org.example.project.data.config.DeviceConfigStore
 import org.example.project.data.device.InMemoryDeviceStore
+import org.example.project.data.sheets.SheetDataSourceFactory
 import org.example.project.model.BudgetCycle
 import org.example.project.model.BudgetPeriod
 import org.example.project.model.BudgetPlan
@@ -108,7 +109,7 @@ class ConfigRepositoryTest {
 
     @Test
     fun householdSheetStartsFromTheSheetsOwnLists() = runTest {
-        val sheet = ConfigRepository(store, LedgerProfile.forSheetSchema(LedgerProfile.SCHEMA_TRACKER_1))
+        val sheet = ConfigRepository(store, LedgerProfile.forSheetSchema(SheetDataSourceFactory.SCHEMA_TRACKER_1))
         sheet.ensureLoaded()
         assertTrue("Grocery" in sheet.config.expenseCategories)
         assertTrue("Cash" in sheet.config.paymentModes)

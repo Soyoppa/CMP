@@ -19,10 +19,11 @@ sealed interface AppUser {
     data class Account(
         val uid: String,
         val email: String?,
-        /** The developer-only household-sheet mirror; [SheetsAccess.NONE] for every store user. */
+        /** The developer-only household-sheet ledger; [SheetsAccess.NONE] for every store user. */
         val sheets: SheetsAccess = SheetsAccess.NONE,
     ) : AppUser {
-        override val ledgerSource: LedgerSource get() = LedgerSource.CLOUD
+        override val ledgerSource: LedgerSource
+            get() = if (sheets.isActive) LedgerSource.SHEETS else LedgerSource.CLOUD
     }
 }
 

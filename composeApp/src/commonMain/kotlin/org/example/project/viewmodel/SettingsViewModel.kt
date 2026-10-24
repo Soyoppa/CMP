@@ -11,8 +11,9 @@ import org.example.project.AppContainer
 import org.example.project.SessionGraph
 import org.example.project.auth.AppUser
 import org.example.project.auth.SessionRepository
-import org.example.project.data.sheets.SheetsGatewayClient
 import org.example.project.model.BudgetCycle
+import org.example.project.util.DateUtils
+import org.example.project.util.FormatUtils
 import org.example.project.util.toUserMessage
 
 enum class DiagnosticKind { IDLE, SUCCESS, WARNING, ERROR }
@@ -33,13 +34,15 @@ data class SettingsUiState(
     val expenseCategoryCount: Int = 0,
     val incomeCategoryCount: Int = 0,
     val paymentModeCount: Int = 0,
-    /** Developer-only: this account's transactions are mirrored into the household sheet. */
+    /** Developer-only: this account may read its ledger from the household sheet. */
     val sheetsGranted: Boolean = false,
-    val isSyncingSheet: Boolean = false,
-    val syncResult: DiagnosticResult = DiagnosticResult.Idle,
+    val sheetsEnabled: Boolean = false,
+    val isSwitchingSheets: Boolean = false,
     /** Waiting for the user to confirm wiping the phone's data. */
     val confirmErase: Boolean = false,
     val isErasing: Boolean = false,
+    val isTestingRead: Boolean = false,
+    val readResult: DiagnosticResult = DiagnosticResult.Idle,
     val error: String? = null,
 )
 
@@ -49,18 +52,18 @@ sealed interface SettingsEvent {
     data object EraseClicked : SettingsEvent
     data object EraseConfirmed : SettingsEvent
     data object EraseDismissed : SettingsEvent
-    data object SyncSheetClicked : SettingsEvent
+    data class SheetsToggled(val enabled: Boolean) : SettingsEvent
+    data object TestReadClicked : SettingsEvent
     data object ErrorShown : SettingsEvent
 }
 
 /**
  * Settings: the session (account or this-phone-only), counts for the list editors, the
- * developer-only household-sheet sync trigger, and wiping the phone's data.
+ * developer-only Sheets switch and its read diagnostic, and wiping the phone's data.
  */
 class SettingsViewModel(
     private val sessionRepository: SessionRepository = AppContainer.sessionRepository,
     private val session: SessionGraph = AppContainer.session(),
-    private val sheetsGateway: SheetsGatewayClient = AppContainer.sheetsGatewayClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -70,6 +73,7 @@ class SettingsViewModel(
                 email = user.email,
                 hasAccount = true,
                 sheetsGranted = user.sheets.granted,
+                sheetsEnabled = user.sheets.isActive,
             )
         }
     )
@@ -99,7 +103,8 @@ class SettingsViewModel(
             SettingsEvent.EraseClicked -> _uiState.update { it.copy(confirmErase = true) }
             SettingsEvent.EraseDismissed -> _uiState.update { it.copy(confirmErase = false) }
             SettingsEvent.EraseConfirmed -> erase()
-            SettingsEvent.SyncSheetClicked -> syncSheet()
+            is SettingsEvent.SheetsToggled -> toggleSheets(event.enabled)
+            SettingsEvent.TestReadClicked -> testRead()
             SettingsEvent.ErrorShown -> _uiState.update { it.copy(error = null) }
         }
     }
@@ -134,21 +139,39 @@ class SettingsViewModel(
         }
     }
 
-    /**
-     * Pulls every granted account's Firestore ledger into the household sheet right now, instead
-     * of waiting for the gateway's own 6-hourly trigger.
-     */
-    private fun syncSheet() {
-        if (_uiState.value.isSyncingSheet || !_uiState.value.sheetsGranted) return
-        _uiState.update { it.copy(isSyncingSheet = true) }
+    private fun toggleSheets(enabled: Boolean) {
+        if (_uiState.value.isSwitchingSheets || !_uiState.value.sheetsGranted) return
+        _uiState.update { it.copy(isSwitchingSheets = true, sheetsEnabled = enabled) }
+        viewModelScope.launch {
+            // Success starts a new session on the other ledger, rebuilding every screen.
+            sessionRepository.setSheetsEnabled(enabled).onFailure { e ->
+                _uiState.update {
+                    it.copy(isSwitchingSheets = false, sheetsEnabled = !enabled, error = e.toUserMessage("Couldn't switch ledgers."))
+                }
+            }
+        }
+    }
+
+    private fun testRead() {
+        if (_uiState.value.isTestingRead) return
+        _uiState.update { it.copy(isTestingRead = true) }
         viewModelScope.launch {
             val result = try {
-                val sync = sheetsGateway.forceSync()
-                DiagnosticResult(DiagnosticKind.SUCCESS, "Synced ${sync.rowsSynced} rows.")
+                val year = DateUtils.today().year
+                val recent = session.ledger.readYear(year).entries.takeLast(3).reversed()
+                if (recent.isEmpty()) {
+                    DiagnosticResult(DiagnosticKind.WARNING, "Read succeeded but the ledger has no transactions in $year.")
+                } else {
+                    val lines = recent.joinToString("\n") { entry ->
+                        val sign = if (entry.isIncome) "+" else "-"
+                        "• ${entry.description} — $sign${FormatUtils.money(entry.amount, cents = true)}"
+                    }
+                    DiagnosticResult(DiagnosticKind.SUCCESS, "Last ${recent.size} transactions:\n$lines")
+                }
             } catch (e: Exception) {
-                DiagnosticResult(DiagnosticKind.ERROR, e.toUserMessage("Sync failed. Check your connection and try again."))
+                DiagnosticResult(DiagnosticKind.ERROR, e.toUserMessage("Read failed. Check your connection and try again."))
             }
-            _uiState.update { it.copy(isSyncingSheet = false, syncResult = result) }
+            _uiState.update { it.copy(isTestingRead = false, readResult = result) }
         }
     }
 }
