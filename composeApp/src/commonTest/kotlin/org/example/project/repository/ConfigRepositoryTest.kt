@@ -114,4 +114,34 @@ class ConfigRepositoryTest {
         assertTrue("Grocery" in sheet.config.expenseCategories)
         assertTrue("Cash" in sheet.config.paymentModes)
     }
+
+    @Test
+    fun lastUsedTracksExpenseAndIncomeSeparatelyAndSurvivesAReopen() = runTest {
+        repository.saveLastUsed("Groceries", isIncome = false, paymentMode = "Gcash")
+        repository.saveLastUsed("Salary", isIncome = true, paymentMode = "BPI")
+
+        assertEquals("Groceries", repository.config.lastExpenseCategory)
+        assertEquals("Salary", repository.config.lastIncomeCategory)
+        // The second save's payment mode wins — it isn't tracked per type.
+        assertEquals("BPI", repository.config.lastPaymentMode)
+
+        val reopened = ConfigRepository(DeviceConfigStore(deviceStore))
+        reopened.ensureLoaded()
+        assertEquals("Groceries", reopened.config.lastExpenseCategory)
+        assertEquals("Salary", reopened.config.lastIncomeCategory)
+        assertEquals("BPI", reopened.config.lastPaymentMode)
+    }
+
+    /** saveCycle and saveLastUsed share one preferences document; neither write may drop the other's fields. */
+    @Test
+    fun savingTheCycleNeverDropsLastUsedAndViceVersa() = runTest {
+        repository.saveLastUsed("Groceries", isIncome = false, paymentMode = "Gcash")
+        repository.setCycle(BudgetCycle.MONTHLY)
+        assertEquals("Groceries", repository.config.lastExpenseCategory)
+        assertEquals(BudgetCycle.MONTHLY, repository.config.cycle)
+
+        repository.saveLastUsed("Transport", isIncome = false, paymentMode = "Cash")
+        assertEquals(BudgetCycle.MONTHLY, repository.config.cycle)
+        assertEquals("Transport", repository.config.lastExpenseCategory)
+    }
 }

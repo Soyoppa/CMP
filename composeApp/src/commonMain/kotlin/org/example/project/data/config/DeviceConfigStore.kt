@@ -15,7 +15,7 @@ import org.example.project.util.UserFacingException
 /**
  * Config for someone using the app without an account, as JSON in the [DeviceStore]:
  * `config/lists/{listId}` (an array of names), `config/budgets` (period id → plan) and
- * `config/preferences` (the budgeting cycle).
+ * `config/preferences` (the budgeting cycle and the Add form's last-used category/payment mode).
  */
 class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
 
@@ -23,13 +23,19 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
     private val itemsSerializer = ListSerializer(String.serializer())
     private val budgetsSerializer = MapSerializer(String.serializer(), StoredPlan.serializer())
 
-    override suspend fun load(): UserConfig = UserConfig(
-        lists = OptionList.entries.associateWith { list ->
-            store.read(listKey(list))?.let { decode(it) { raw -> json.decodeFromString(itemsSerializer, raw) } }.orEmpty()
-        },
-        budgets = loadBudgets(),
-        cycle = loadPreferences().cycle(),
-    )
+    override suspend fun load(): UserConfig {
+        val preferences = loadPreferences()
+        return UserConfig(
+            lists = OptionList.entries.associateWith { list ->
+                store.read(listKey(list))?.let { decode(it) { raw -> json.decodeFromString(itemsSerializer, raw) } }.orEmpty()
+            },
+            budgets = loadBudgets(),
+            cycle = preferences.cycle(),
+            lastExpenseCategory = preferences.lastExpenseCategory.orEmpty(),
+            lastIncomeCategory = preferences.lastIncomeCategory.orEmpty(),
+            lastPaymentMode = preferences.lastPaymentMode.orEmpty(),
+        )
+    }
 
     override suspend fun saveList(list: OptionList, items: List<String>) {
         store.write(listKey(list), json.encodeToString(itemsSerializer, items))
@@ -41,7 +47,17 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
     }
 
     override suspend fun saveCycle(cycle: BudgetCycle) {
-        store.write(PREFERENCES_KEY, json.encodeToString(StoredPreferences.serializer(), StoredPreferences(cycle.name)))
+        val next = loadPreferences().copy(budgetCycle = cycle.name)
+        store.write(PREFERENCES_KEY, json.encodeToString(StoredPreferences.serializer(), next))
+    }
+
+    override suspend fun saveLastUsed(lastExpenseCategory: String, lastIncomeCategory: String, lastPaymentMode: String) {
+        val next = loadPreferences().copy(
+            lastExpenseCategory = lastExpenseCategory,
+            lastIncomeCategory = lastIncomeCategory,
+            lastPaymentMode = lastPaymentMode,
+        )
+        store.write(PREFERENCES_KEY, json.encodeToString(StoredPreferences.serializer(), next))
     }
 
     /** Removes every saved list, budget and preference. */
@@ -67,7 +83,12 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
         runCatching { block(raw) }.getOrElse { throw UserFacingException("Your settings on this phone couldn't be read.") }
 
     @Serializable
-    private data class StoredPreferences(val budgetCycle: String? = null) {
+    private data class StoredPreferences(
+        val budgetCycle: String? = null,
+        val lastExpenseCategory: String? = null,
+        val lastIncomeCategory: String? = null,
+        val lastPaymentMode: String? = null,
+    ) {
         /** An unknown (or never-saved) value reads as the default cycle. */
         fun cycle(): BudgetCycle = BudgetCycle.entries.firstOrNull { it.name == budgetCycle } ?: BudgetCycle.CUT_OFF
     }

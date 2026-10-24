@@ -18,7 +18,9 @@ import org.example.project.model.UserConfig
  *  - `users/{uid}/settings/{listId}`: `{ items: [..], updatedAt }`, one document per [OptionList]
  *  - `users/{uid}/budgets/{periodId}`: `{ total, categories: { name: amount }, updatedAt }`, one
  *    document per period ("2026-10-1" per cut-off, "2026-10" per month)
- *  - `users/{uid}/settings/preferences`: `{ budgetCycle, updatedAt }`
+ *  - `users/{uid}/settings/preferences`: `{ budgetCycle, lastExpenseCategory, lastIncomeCategory,
+ *    lastPaymentMode, updatedAt }` — every field but `updatedAt` is independently optional, since
+ *    [saveCycle] and [saveLastUsed] each touch only their own fields (see [mergePreferences]).
  */
 @OptIn(ExperimentalTime::class)
 class CloudConfigStore(
@@ -31,11 +33,17 @@ class CloudConfigStore(
         val budgets = async {
             firestore.listDocuments(budgetsPath(uid)).associate { doc -> doc.id to doc.fields.toBudgetPlan() }
         }
-        val cycle = async {
-            val saved = firestore.getDocument(preferencesPath(uid))?.string(BUDGET_CYCLE)
-            BudgetCycle.entries.firstOrNull { it.name == saved } ?: BudgetCycle.CUT_OFF
-        }
-        UserConfig(lists = lists.awaitAll().toMap(), budgets = budgets.await(), cycle = cycle.await())
+        val preferences = async { firestore.getDocument(preferencesPath(uid)).orEmpty() }
+        val prefs = preferences.await()
+        val cycle = BudgetCycle.entries.firstOrNull { it.name == prefs.string(BUDGET_CYCLE) } ?: BudgetCycle.CUT_OFF
+        UserConfig(
+            lists = lists.awaitAll().toMap(),
+            budgets = budgets.await(),
+            cycle = cycle,
+            lastExpenseCategory = prefs.string(LAST_EXPENSE_CATEGORY).orEmpty(),
+            lastIncomeCategory = prefs.string(LAST_INCOME_CATEGORY).orEmpty(),
+            lastPaymentMode = prefs.string(LAST_PAYMENT_MODE).orEmpty(),
+        )
     }
 
     override suspend fun saveList(list: OptionList, items: List<String>) {
@@ -54,7 +62,27 @@ class CloudConfigStore(
     }
 
     override suspend fun saveCycle(cycle: BudgetCycle) {
-        firestore.setDocument(preferencesPath(uid), mapOf(BUDGET_CYCLE to cycle.name, UPDATED_AT to now()))
+        mergePreferences(mapOf(BUDGET_CYCLE to cycle.name))
+    }
+
+    override suspend fun saveLastUsed(lastExpenseCategory: String, lastIncomeCategory: String, lastPaymentMode: String) {
+        mergePreferences(
+            mapOf(
+                LAST_EXPENSE_CATEGORY to lastExpenseCategory,
+                LAST_INCOME_CATEGORY to lastIncomeCategory,
+                LAST_PAYMENT_MODE to lastPaymentMode,
+            )
+        )
+    }
+
+    /**
+     * [firestore.setDocument] fully replaces the document, so writing only the fields this call
+     * cares about would silently drop whatever the other fields (cycle vs. last-used) currently
+     * hold — read-merge-write instead.
+     */
+    private suspend fun mergePreferences(updates: Map<String, Any?>) {
+        val current = firestore.getDocument(preferencesPath(uid)).orEmpty()
+        firestore.setDocument(preferencesPath(uid), current + updates + (UPDATED_AT to now()))
     }
 
     private suspend fun loadList(list: OptionList): List<String> {
@@ -85,6 +113,9 @@ class CloudConfigStore(
         private const val CATEGORIES = "categories"
         private const val UPDATED_AT = "updatedAt"
         private const val BUDGET_CYCLE = "budgetCycle"
+        private const val LAST_EXPENSE_CATEGORY = "lastExpenseCategory"
+        private const val LAST_INCOME_CATEGORY = "lastIncomeCategory"
+        private const val LAST_PAYMENT_MODE = "lastPaymentMode"
         private val RESERVED_FIELDS = setOf(TOTAL, CATEGORIES, UPDATED_AT, "totalMonthly")
 
         fun budgetsPath(uid: String) = "users/$uid/budgets"

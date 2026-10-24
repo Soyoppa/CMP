@@ -19,12 +19,18 @@ data class UserConfig(
     val budgets: Map<String, BudgetPlan> = emptyMap(),
     /** Whether budgets run per cut-off (1–15, 16–end) or per calendar month. */
     val cycle: BudgetCycle = BudgetCycle.CUT_OFF,
+    /** The Add form pre-fills with these on open — last category per type, since the lists differ. */
+    val lastExpenseCategory: String = "",
+    val lastIncomeCategory: String = "",
+    val lastPaymentMode: String = "",
 ) {
     fun items(list: OptionList): List<String> = lists[list].orEmpty()
 
     val expenseCategories: List<String> get() = items(OptionList.EXPENSE_CATEGORIES)
     val incomeCategories: List<String> get() = items(OptionList.INCOME_CATEGORIES)
     val paymentModes: List<String> get() = items(OptionList.PAYMENT_MODES)
+
+    fun lastCategoryFor(isIncome: Boolean): String = if (isIncome) lastIncomeCategory else lastExpenseCategory
 
     fun withItems(list: OptionList, items: List<String>): UserConfig = copy(lists = lists + (list to items))
 

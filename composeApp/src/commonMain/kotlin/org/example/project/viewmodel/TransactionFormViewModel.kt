@@ -62,6 +62,9 @@ class TransactionFormViewModel(
     private val _effects = MutableSharedFlow<TransactionFormEffect>()
     val effects: SharedFlow<TransactionFormEffect> = _effects.asSharedFlow()
 
+    /** Pre-fills category/payment mode from the last save once the lists first load — never again this session. */
+    private var appliedLastUsed = false
+
     init {
         if (voiceController.isSupported) {
             _formState.update { it.copy(isVoiceSupported = true) }
@@ -88,6 +91,15 @@ class TransactionFormViewModel(
         viewModelScope.launch {
             config.state.map { it.config }.distinctUntilChanged().collect { c ->
                 reduce(TransactionFormEvent.OptionsLoaded(c.expenseCategories, c.incomeCategories, c.paymentModes))
+                if (!appliedLastUsed) {
+                    appliedLastUsed = true
+                    _formState.update { state ->
+                        state.copy(
+                            selectedCategory = c.lastCategoryFor(state.isIncome).takeIf { it in state.categoryOptions }.orEmpty(),
+                            selectedPaymentMode = c.lastPaymentMode.takeIf { it in state.paymentModes }.orEmpty(),
+                        )
+                    }
+                }
             }
         }
     }
@@ -212,7 +224,8 @@ class TransactionFormViewModel(
                 val result = ledger.addTransaction(buildTransaction(state))
                 if (result.success) {
                     _effects.emit(TransactionFormEffect.ShowSuccess("Transaction saved", isIncome = state.isIncome))
-                    resetForm()
+                    config.saveLastUsed(state.selectedCategory, state.isIncome, state.selectedPaymentMode)
+                    clearAmountAndDescription()
                 } else {
                     _effects.emit(TransactionFormEffect.ShowError(result.errorMessage ?: "Failed to save transaction."))
                     _formState.update { it.copy(isLoading = false) }
@@ -234,6 +247,16 @@ class TransactionFormViewModel(
                 paymentModes = current.paymentModes,
             )
         }
+        _effects.emit(TransactionFormEffect.FormCleared)
+    }
+
+    /**
+     * After a successful save: only amount and description reset. Category, payment mode, date,
+     * paid/transfer and type all stay — logging several similar transactions in a row (same
+     * category, same wallet) shouldn't mean re-picking them every time.
+     */
+    private suspend fun clearAmountAndDescription() {
+        _formState.update { it.copy(amount = "", description = "", isLoading = false) }
         _effects.emit(TransactionFormEffect.FormCleared)
     }
 

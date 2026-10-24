@@ -20,4 +20,7 @@ interface ConfigStore {
 
     /** Persists how often the user budgets; their saved budgets of either cycle are untouched. */
     suspend fun saveCycle(cycle: BudgetCycle)
+
+    /** Persists what the Add form should pre-fill with next time it opens. */
+    suspend fun saveLastUsed(lastExpenseCategory: String, lastIncomeCategory: String, lastPaymentMode: String)
 }

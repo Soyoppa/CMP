@@ -117,6 +117,18 @@ class ConfigRepository(
         config.copy(cycle = cycle) to Unit
     }
 
+    /**
+     * Remembers what the Add form should pre-fill with next time it opens — called after a
+     * successful save. Only the category for [isIncome]'s side updates; the other type's last
+     * category is untouched, since the two lists are unrelated.
+     */
+    suspend fun saveLastUsed(category: String, isIncome: Boolean, paymentMode: String): Result<Unit> = mutate { config ->
+        val next = if (isIncome) config.copy(lastIncomeCategory = category, lastPaymentMode = paymentMode)
+        else config.copy(lastExpenseCategory = category, lastPaymentMode = paymentMode)
+        store.saveLastUsed(next.lastExpenseCategory, next.lastIncomeCategory, next.lastPaymentMode)
+        next to Unit
+    }
+
     /** Runs one write against the latest config; publishes the result only once it's saved. */
     private suspend fun <T> mutate(block: suspend (UserConfig) -> Pair<UserConfig, T>): Result<T> =
         writeLock.withLock {
