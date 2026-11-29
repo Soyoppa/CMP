@@ -17,9 +17,10 @@ import org.example.project.model.UserConfig
  * spending rolls up for budgets. Lets screens render the right thing without comparing schema
  * strings.
  *
- * Every real user gets [STANDARD]: no built-in options (they create their own) and one budget
- * line per expense category. The household-sheet profiles exist only for the developer-only
- * Sheets ledger, whose rows must use the sheet's own vocabulary.
+ * Every real user gets [STANDARD]: no built-in options (they create their own). The
+ * household-sheet profiles exist only for the developer-only Sheets ledger, whose rows must use
+ * the sheet's own vocabulary for categories/payment modes — but budgeting is always 1:1 with
+ * whatever expense categories the account has, for every profile.
  */
 data class LedgerProfile(
     val showIncomeOption: Boolean,
@@ -31,12 +32,10 @@ data class LedgerProfile(
     val summaryAvailable: Boolean,
     /** Options a list starts with while the account hasn't saved its own. Empty for [STANDARD]. */
     val builtInLists: Map<OptionList, List<String>> = emptyMap(),
-    /** Fixed roll-up buckets (household sheet); null = budget each of the user's expense categories. */
-    private val fixedBuckets: SpendingBuckets? = null,
 ) {
-    /** The budget lines for [config]: the user's own expense categories, or the sheet's buckets. */
+    /** The budget lines for [config]: one per expense category, except those folded into a Main. */
     fun bucketsFor(config: UserConfig): SpendingBuckets =
-        fixedBuckets ?: SpendingBuckets.of(config.expenseCategories)
+        SpendingBuckets.of(config.expenseCategories, config.categoryGroups)
 
     /** [config] with any never-saved list filled from [builtInLists] (a no-op for [STANDARD]). */
     fun withBuiltIns(config: UserConfig): UserConfig =
@@ -69,7 +68,6 @@ data class LedgerProfile(
                     OptionList.INCOME_CATEGORIES to IncomeCategory.entries.map { it.displayName },
                     OptionList.PAYMENT_MODES to PaymentMode.entries.map { it.displayName },
                 ),
-                fixedBuckets = SpendingBuckets.HOUSEHOLD,
             )
             SheetDataSourceFactory.SCHEMA_TRACKER_2 -> LedgerProfile(
                 showIncomeOption = false,
@@ -82,7 +80,6 @@ data class LedgerProfile(
                     OptionList.EXPENSE_CATEGORIES to CareOfCategory.entries.map { it.displayName },
                     OptionList.PAYMENT_MODES to PaymentMode.entries.map { it.displayName },
                 ),
-                fixedBuckets = SpendingBuckets.HOUSEHOLD,
             )
             else -> error("Unknown SHEET_SCHEMA='$schema'")
         }

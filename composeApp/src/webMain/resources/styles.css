@@ -38,6 +38,10 @@ body {
     height: 100%;
     max-width: 480px;
     margin: 0 auto;
+    /* Hold-and-drag (combining Summary tiles) starts with a long press: stop mobile browsers
+       answering it with their own callout / tap flash. */
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
 /* Wider than the frame: tint the gutters and lift the app so it reads as a phone screen. */

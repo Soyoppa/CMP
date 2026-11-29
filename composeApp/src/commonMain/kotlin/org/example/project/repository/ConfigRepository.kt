@@ -74,6 +74,8 @@ class ConfigRepository(
     /**
      * Renames [from] in place (keeping its position). An expense category's budgets follow it;
      * past transactions are relabelled by [org.example.project.domain.config.RenameOptionUseCase].
+     * If [from] is a Main category or one of its members (see [combineCategories]), the grouping
+     * follows the new name too — renaming a Main is how its Summary tile gets a new name.
      */
     suspend fun renameOption(list: OptionList, from: String, rawTo: String): Result<String> = mutate { config ->
         val to = clean(rawTo, list)
@@ -91,15 +93,71 @@ class ConfigRepository(
                 .mapValues { (_, plan) -> plan.copy(byBucket = plan.byBucket.mapKeys { (k, _) -> if (k == from) to else k }) }
             moved.forEach { (periodId, plan) -> store.saveBudget(periodId, plan) }
             next = next.copy(budgets = config.budgets + moved)
+
+            val renamedGroups = config.categoryGroups
+                .mapKeys { (main, _) -> if (main == from) to else main }
+                .mapValues { (_, members) -> members.map { if (it == from) to else it } }
+            if (renamedGroups != config.categoryGroups) {
+                store.saveCategoryGroups(renamedGroups)
+                next = next.copy(categoryGroups = renamedGroups)
+            }
         }
         next to to
     }
 
-    /** Removes [name] from [list]. Past transactions keep the label they were saved with. */
+    /**
+     * Removes [name] from [list]. Past transactions keep the label they were saved with. For an
+     * expense category, any grouping it took part in is cleaned up too: deleting a Main ungroups
+     * its members (they go back to their own tiles); deleting a member just drops it from its
+     * Main's list (ungrouping the Main entirely if that was its only member).
+     */
     suspend fun deleteOption(list: OptionList, name: String): Result<Unit> = mutate { config ->
         val items = config.items(list).filterNot { it == name }
         store.saveList(list, items)
-        config.withItems(list, items) to Unit
+        var next = config.withItems(list, items)
+        if (list == OptionList.EXPENSE_CATEGORIES && name in config.categoryGroups.keys + config.categoryGroups.values.flatten()) {
+            val prunedGroups = (config.categoryGroups - name)
+                .mapValues { (_, members) -> members.filterNot { it == name } }
+                .filterValues { it.isNotEmpty() }
+            store.saveCategoryGroups(prunedGroups)
+            next = next.copy(categoryGroups = prunedGroups)
+        }
+        next to Unit
+    }
+
+    /**
+     * Folds [source]'s Summary tile into [into]'s — hold-and-slide one category tile onto another.
+     * Neither category's own transactions change label; only the display grouping does. [into]
+     * becomes (or extends) a Main category and keeps its name. If [source] is itself a Main, it
+     * and everything folded into it move under [into]. Both must be tiles on the Summary — a
+     * category already folded under some other Main has no tile, so it has to be ungrouped first
+     * rather than being silently moved between Mains.
+     */
+    suspend fun combineCategories(source: String, into: String): Result<Unit> = mutate { config ->
+        val categories = config.expenseCategories
+        if (source == into) throw UserFacingException("Can't combine a category with itself.")
+        if (source !in categories || into !in categories) {
+            throw UserFacingException("That category isn't in your list anymore.")
+        }
+        if (config.mainOf(source) != null) {
+            throw UserFacingException("\"$source\" is already grouped under another category.")
+        }
+        if (config.mainOf(into) != null) {
+            throw UserFacingException("\"$into\" is already grouped under another category.")
+        }
+        val movedMembers = listOf(source) + config.categoryGroups[source].orEmpty()
+        val members = (config.categoryGroups[into].orEmpty() + movedMembers).distinct()
+        val groups = (config.categoryGroups - source) + (into to members)
+        store.saveCategoryGroups(groups)
+        config.copy(categoryGroups = groups) to Unit
+    }
+
+    /** Breaks up [main]'s Summary tile — every folded member goes back to being its own tile. */
+    suspend fun ungroupCategory(main: String): Result<Unit> = mutate { config ->
+        if (main !in config.categoryGroups) throw UserFacingException("\"$main\" isn't grouping any categories.")
+        val groups = config.categoryGroups - main
+        store.saveCategoryGroups(groups)
+        config.copy(categoryGroups = groups) to Unit
     }
 
     suspend fun saveBudget(period: BudgetPeriod, plan: BudgetPlan): Result<Unit> = mutate { config ->

@@ -130,7 +130,8 @@ class BudgetViewModel(
             val userConfig = config.config
             val saved = userConfig.planFor(period)
             val plan = saved ?: userConfig.suggestedPlan(period)
-            val buckets = profile.bucketsFor(userConfig).names
+            val spendingBuckets = profile.bucketsFor(userConfig)
+            val buckets = spendingBuckets.names
             _uiState.update { state ->
                 if (state.period != period) return@update state // the user switched again meanwhile
                 state.copy(
@@ -140,7 +141,7 @@ class BudgetViewModel(
                     buckets = buckets,
                     totalInput = plan?.total?.takeIf { it > 0.0 }?.let(::formatAmount).orEmpty(),
                     amounts = buckets.associateWith { bucket ->
-                        plan?.byBucket?.get(bucket)?.takeIf { it > 0.0 }?.let(::formatAmount).orEmpty()
+                        plan?.let { spendingBuckets.budgetIn(it, bucket) }?.takeIf { it > 0.0 }?.let(::formatAmount).orEmpty()
                     },
                 )
             }

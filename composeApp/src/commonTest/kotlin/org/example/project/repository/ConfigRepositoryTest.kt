@@ -67,6 +67,83 @@ class ConfigRepositoryTest {
     }
 
     @Test
+    fun combineFoldsOneCategoryIntoAnotherAndUngroupUndoesIt() = runTest {
+        repository.addOption(categories, "Groceries")
+        repository.addOption(categories, "Food")
+        repository.addOption(categories, "Dining")
+
+        repository.combineCategories("Food", into = "Groceries").getOrThrow()
+        assertEquals(mapOf("Groceries" to listOf("Food")), repository.config.categoryGroups)
+        assertEquals("Groceries", repository.config.mainOf("Food"))
+        assertEquals(mapOf("Groceries" to listOf("Food")), store.load().categoryGroups) // persisted
+
+        // A third category can join the same Main.
+        repository.combineCategories("Dining", into = "Groceries").getOrThrow()
+        assertEquals(listOf("Food", "Dining"), repository.config.categoryGroups.getValue("Groceries"))
+
+        repository.ungroupCategory("Groceries").getOrThrow()
+        assertTrue(repository.config.categoryGroups.isEmpty())
+        assertEquals(null, repository.config.mainOf("Food"))
+    }
+
+    @Test
+    fun combineRejectsSelfAndDoubleGrouping() = runTest {
+        repository.addOption(categories, "Groceries")
+        repository.addOption(categories, "Food")
+        repository.addOption(categories, "Dining")
+
+        assertTrue(repository.combineCategories("Food", into = "Food").isFailure)
+
+        repository.combineCategories("Food", into = "Groceries").getOrThrow()
+        // "Food" is already a member elsewhere — can't be dragged onto a second Main.
+        assertTrue(repository.combineCategories("Food", into = "Dining").isFailure)
+        // "Food" has no tile of its own while folded under Groceries, so nothing can land on it.
+        assertTrue(repository.combineCategories("Dining", into = "Food").isFailure)
+    }
+
+    @Test
+    fun combiningAMainIntoAnotherMovesItsWholeGroup() = runTest {
+        repository.addOption(categories, "Groceries")
+        repository.addOption(categories, "Food")
+        repository.addOption(categories, "Bills")
+        repository.addOption(categories, "Rent")
+        repository.combineCategories("Food", into = "Groceries").getOrThrow()
+        repository.combineCategories("Rent", into = "Bills").getOrThrow()
+
+        // Dragging a Main onto another keeps the target as the Main and brings along its members.
+        repository.combineCategories("Groceries", into = "Bills").getOrThrow()
+        assertEquals(mapOf("Bills" to listOf("Rent", "Groceries", "Food")), repository.config.categoryGroups)
+        assertEquals("Bills", repository.config.mainOf("Food"))
+        assertEquals("Bills", repository.config.mainOf("Groceries"))
+    }
+
+    @Test
+    fun renamingAMainCarriesItsGroupAlong() = runTest {
+        repository.addOption(categories, "Groceries")
+        repository.addOption(categories, "Food")
+        repository.combineCategories("Food", into = "Groceries").getOrThrow()
+
+        repository.renameOption(categories, "Groceries", "Food & Dining").getOrThrow()
+        assertEquals(mapOf("Food & Dining" to listOf("Food")), repository.config.categoryGroups)
+        assertEquals("Food & Dining", repository.config.mainOf("Food"))
+    }
+
+    @Test
+    fun deletingAMainUngroupsItAndDeletingAMemberJustDropsIt() = runTest {
+        repository.addOption(categories, "Groceries")
+        repository.addOption(categories, "Food")
+        repository.addOption(categories, "Dining")
+        repository.combineCategories("Food", into = "Groceries").getOrThrow()
+        repository.combineCategories("Dining", into = "Groceries").getOrThrow()
+
+        repository.deleteOption(categories, "Food").getOrThrow()
+        assertEquals(mapOf("Groceries" to listOf("Dining")), repository.config.categoryGroups)
+
+        repository.deleteOption(categories, "Groceries").getOrThrow()
+        assertTrue(repository.config.categoryGroups.isEmpty())
+    }
+
+    @Test
     fun theBudgetingCycleIsSavedAndKeepsBothSetsOfBudgets() = runTest {
         val cutOff = BudgetPeriod(2026, 10, 1)
         val month = BudgetPeriod(2026, 10, BudgetPeriod.WHOLE_MONTH)

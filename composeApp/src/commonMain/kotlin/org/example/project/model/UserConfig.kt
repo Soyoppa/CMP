@@ -23,6 +23,13 @@ data class UserConfig(
     val lastExpenseCategory: String = "",
     val lastIncomeCategory: String = "",
     val lastPaymentMode: String = "",
+    /**
+     * Expense categories folded together on the Summary tiles (hold-and-slide one tile onto
+     * another to combine them). Key = the Main category's name; value = its other members. The
+     * key is itself an implicit member, same as [SpendingBuckets] — it's a real expense category,
+     * not a separate label, so renaming or deleting it behaves exactly like any other category.
+     */
+    val categoryGroups: Map<String, List<String>> = emptyMap(),
 ) {
     fun items(list: OptionList): List<String> = lists[list].orEmpty()
 
@@ -31,6 +38,10 @@ data class UserConfig(
     val paymentModes: List<String> get() = items(OptionList.PAYMENT_MODES)
 
     fun lastCategoryFor(isIncome: Boolean): String = if (isIncome) lastIncomeCategory else lastExpenseCategory
+
+    /** The Main category [category] is grouped under, or null when it's ungrouped or is a Main itself. */
+    fun mainOf(category: String): String? =
+        categoryGroups.entries.firstOrNull { (main, members) -> main != category && category in members }?.key
 
     fun withItems(list: OptionList, items: List<String>): UserConfig = copy(lists = lists + (list to items))
 

@@ -19,8 +19,9 @@ import org.example.project.model.UserConfig
  *  - `users/{uid}/budgets/{periodId}`: `{ total, categories: { name: amount }, updatedAt }`, one
  *    document per period ("2026-10-1" per cut-off, "2026-10" per month)
  *  - `users/{uid}/settings/preferences`: `{ budgetCycle, lastExpenseCategory, lastIncomeCategory,
- *    lastPaymentMode, updatedAt }` — every field but `updatedAt` is independently optional, since
- *    [saveCycle] and [saveLastUsed] each touch only their own fields (see [mergePreferences]).
+ *    lastPaymentMode, categoryGroups: { <main>: [<member>, ...] }, updatedAt }` — every field but
+ *    `updatedAt` is independently optional, since [saveCycle], [saveLastUsed] and
+ *    [saveCategoryGroups] each touch only their own fields (see [mergePreferences]).
  */
 @OptIn(ExperimentalTime::class)
 class CloudConfigStore(
@@ -43,6 +44,7 @@ class CloudConfigStore(
             lastExpenseCategory = prefs.string(LAST_EXPENSE_CATEGORY).orEmpty(),
             lastIncomeCategory = prefs.string(LAST_INCOME_CATEGORY).orEmpty(),
             lastPaymentMode = prefs.string(LAST_PAYMENT_MODE).orEmpty(),
+            categoryGroups = prefs.categoryGroups(),
         )
     }
 
@@ -75,6 +77,10 @@ class CloudConfigStore(
         )
     }
 
+    override suspend fun saveCategoryGroups(groups: Map<String, List<String>>) {
+        mergePreferences(mapOf(CATEGORY_GROUPS to groups))
+    }
+
     /**
      * [firestore.setDocument] fully replaces the document, so writing only the fields this call
      * cares about would silently drop whatever the other fields (cycle vs. last-used) currently
@@ -105,6 +111,12 @@ class CloudConfigStore(
         return BudgetPlan(total = number(TOTAL) ?: 0.0, byBucket = legacy + nested)
     }
 
+    /** `categoryGroups: { <main>: [<member>, ...], ... }` — absent or malformed entries read as empty. */
+    private fun Map<String, Any?>.categoryGroups(): Map<String, List<String>> =
+        (this[CATEGORY_GROUPS] as? Map<*, *>).orEmpty()
+            .mapNotNull { (k, v) -> (k as? String)?.let { main -> main to (v as? List<*>).orEmpty().filterIsInstance<String>() } }
+            .toMap()
+
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
     companion object {
@@ -116,6 +128,7 @@ class CloudConfigStore(
         private const val LAST_EXPENSE_CATEGORY = "lastExpenseCategory"
         private const val LAST_INCOME_CATEGORY = "lastIncomeCategory"
         private const val LAST_PAYMENT_MODE = "lastPaymentMode"
+        private const val CATEGORY_GROUPS = "categoryGroups"
         private val RESERVED_FIELDS = setOf(TOTAL, CATEGORIES, UPDATED_AT, "totalMonthly")
 
         fun budgetsPath(uid: String) = "users/$uid/budgets"

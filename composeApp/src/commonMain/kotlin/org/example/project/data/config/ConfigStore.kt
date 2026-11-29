@@ -23,4 +23,7 @@ interface ConfigStore {
 
     /** Persists what the Add form should pre-fill with next time it opens. */
     suspend fun saveLastUsed(lastExpenseCategory: String, lastIncomeCategory: String, lastPaymentMode: String)
+
+    /** Persists which expense categories are folded under a Main category's Summary tile. */
+    suspend fun saveCategoryGroups(groups: Map<String, List<String>>)
 }

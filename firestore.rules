@@ -61,18 +61,23 @@ service cloud.firestore {
         && request.resource.data.updatedAt is int;
 
       // "preferences": { budgetCycle: string, lastExpenseCategory: string, lastIncomeCategory:
-      // string, lastPaymentMode: string, updatedAt: int } — how often the user budgets, and what
-      // the Add form pre-fills with. Every field but updatedAt is independently optional: a save
-      // only ever touches its own fields (read-merge-write client-side), never the whole document.
+      // string, lastPaymentMode: string, categoryGroups: { <main category>: [<member>, ...] },
+      // updatedAt: int } — how often the user budgets, what the Add form pre-fills with, and which
+      // expense categories are folded under a Main category on the Summary tiles. Every field but
+      // updatedAt is independently optional: a save only ever touches its own fields
+      // (read-merge-write client-side), never the whole document.
       allow write: if isOwner(uid)
         && docId == 'preferences'
         && request.resource.data.keys().hasOnly(
-             ['budgetCycle', 'lastExpenseCategory', 'lastIncomeCategory', 'lastPaymentMode', 'updatedAt'])
+             ['budgetCycle', 'lastExpenseCategory', 'lastIncomeCategory', 'lastPaymentMode',
+              'categoryGroups', 'updatedAt'])
         && request.resource.data.updatedAt is int
         && (!('budgetCycle' in request.resource.data) || isShortString(request.resource.data.budgetCycle, 20))
         && (!('lastExpenseCategory' in request.resource.data) || isShortString(request.resource.data.lastExpenseCategory, 200))
         && (!('lastIncomeCategory' in request.resource.data) || isShortString(request.resource.data.lastIncomeCategory, 200))
-        && (!('lastPaymentMode' in request.resource.data) || isShortString(request.resource.data.lastPaymentMode, 200));
+        && (!('lastPaymentMode' in request.resource.data) || isShortString(request.resource.data.lastPaymentMode, 200))
+        && (!('categoryGroups' in request.resource.data)
+            || (request.resource.data.categoryGroups is map && request.resource.data.categoryGroups.size() <= 100));
 
       // "developer": { useSheets: bool, updatedAt: int } — only matters with a Sheets grant below.
       allow write: if isOwner(uid)

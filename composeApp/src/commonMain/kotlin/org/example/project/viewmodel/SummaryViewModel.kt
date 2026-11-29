@@ -18,15 +18,11 @@ import org.example.project.model.BudgetPeriod
 import org.example.project.model.BudgetStatus
 import org.example.project.model.BudgetSummaryMapper
 import org.example.project.model.CategorySummary
-import org.example.project.model.SpendingBuckets
 import org.example.project.model.UserConfig
 import org.example.project.repository.ConfigRepository
 import org.example.project.repository.LedgerRepository
 import org.example.project.util.DateUtils
 import org.example.project.util.toUserMessage
-
-/** Whether the bar chart plots every category summed, or one category's trend across the year. */
-enum class SummaryViewMode { TOTAL, BY_CATEGORY }
 
 data class SummaryUiState(
     /** First load: nothing to show yet. */
@@ -38,8 +34,6 @@ data class SummaryUiState(
     /** Earliest year with any row; bounds how far back the year picker goes. */
     val earliestYear: Int? = null,
     val categories: List<CategorySummary> = emptyList(),
-    /** How ledger categories roll up into [categories] (one per user category, or the sheet's buckets). */
-    val buckets: SpendingBuckets = SpendingBuckets.of(emptyList()),
     /** [year]'s budgeting periods, oldest first: 12 months, or 24 cut-offs. */
     val periods: List<BudgetPeriod> = emptyList(),
     /** Whether the user budgets per cut-off or per month — decides [periods] and the copy. */
@@ -65,10 +59,17 @@ data class SummaryUiState(
      * set a budget (e.g. on their very first launch): they get the banner, not a pop-up.
      */
     val budgetPromptOpensSheet: Boolean = false,
-    val viewMode: SummaryViewMode = SummaryViewMode.TOTAL,
+    /**
+     * The tile in focus: the bar chart and the budget card show just this category (a Main
+     * category counts everything folded into it). Null = every category added up.
+     */
     val selectedCategory: String? = null,
-    /** [year]'s expense rows, for the By Category drill-down. */
-    val transactions: List<LedgerEntry> = emptyList(),
+    /** Expense categories folded under a Main category's tile (hold-and-slide combine). */
+    val categoryGroups: Map<String, List<String>> = emptyMap(),
+    /** A Main category awaiting its "ungroup?" confirmation (holding its tile). */
+    val pendingUngroup: String? = null,
+    /** The last combine/ungroup failure — cleared as soon as another is attempted. */
+    val actionError: String? = null,
     val error: String? = null,
 ) {
     val selectedPeriod: BudgetPeriod? get() = periods.firstOrNull { it.id == selectedPeriodId }
@@ -101,8 +102,14 @@ sealed interface SummaryEvent {
     /** A chart bar: selects the period inside that calendar month (see [BudgetPeriod.monthKey]). */
     data class MonthSelected(val monthKey: String) : SummaryEvent
     data class PeriodSelected(val periodId: String) : SummaryEvent
-    data class ViewModeSelected(val mode: SummaryViewMode) : SummaryEvent
-    data class CategorySelected(val category: String) : SummaryEvent
+    /** Tapped a category's tile: focus the chart on it, or back to the overall view if it already is. */
+    data class CategoryTapped(val category: String) : SummaryEvent
+    /** Held [source]'s tile and slid it onto [into]'s — fold [source] into [into]'s Main tile. */
+    data class CategoriesCombined(val source: String, val into: String) : SummaryEvent
+    /** Held a Main category's tile — asks "ungroup categories?" before actually doing it. */
+    data class UngroupRequested(val main: String) : SummaryEvent
+    data object UngroupConfirmed : SummaryEvent
+    data object UngroupDismissed : SummaryEvent
 }
 
 /**
@@ -139,13 +146,32 @@ class SummaryViewModel(
                 if (event.year != _uiState.value.year) load(event.year)
             is SummaryEvent.MonthSelected -> _uiState.update { it.copy(selectedPeriodId = it.periodIn(event.monthKey)) }
             is SummaryEvent.PeriodSelected -> _uiState.update { it.copy(selectedPeriodId = event.periodId) }
-            is SummaryEvent.ViewModeSelected -> _uiState.update { state ->
-                state.copy(
-                    viewMode = event.mode,
-                    selectedCategory = state.selectedCategory ?: state.categories.maxByOrNull { it.totalSpent }?.category,
-                )
+            is SummaryEvent.CategoryTapped -> _uiState.update {
+                it.copy(selectedCategory = event.category.takeIf { tapped -> tapped != it.selectedCategory })
             }
-            is SummaryEvent.CategorySelected -> _uiState.update { it.copy(selectedCategory = event.category) }
+            is SummaryEvent.CategoriesCombined -> combine(event.source, event.into)
+            is SummaryEvent.UngroupRequested -> _uiState.update { it.copy(pendingUngroup = event.main, actionError = null) }
+            SummaryEvent.UngroupConfirmed -> ungroup()
+            SummaryEvent.UngroupDismissed -> _uiState.update { it.copy(pendingUngroup = null) }
+        }
+    }
+
+    private fun combine(source: String, into: String) {
+        _uiState.update { it.copy(actionError = null) }
+        viewModelScope.launch {
+            config.combineCategories(source, into).onFailure { e ->
+                _uiState.update { it.copy(actionError = e.toUserMessage("Couldn't combine those categories.")) }
+            }
+        }
+    }
+
+    private fun ungroup() {
+        val main = _uiState.value.pendingUngroup ?: return
+        _uiState.update { it.copy(pendingUngroup = null, actionError = null) }
+        viewModelScope.launch {
+            config.ungroupCategory(main).onFailure { e ->
+                _uiState.update { it.copy(actionError = e.toUserMessage("Couldn't ungroup that category.")) }
+            }
         }
     }
 
@@ -200,12 +226,11 @@ class SummaryViewModel(
                 isRefreshing = false,
                 earliestYear = year.earliestYear?.coerceAtMost(year.year),
                 categories = categories,
-                buckets = buckets,
+                categoryGroups = userConfig.categoryGroups,
                 periods = periods,
                 cycle = cycle,
                 totalBudgetByPeriod = totalBudgetByPeriod,
                 currentPeriod = currentPeriod,
-                transactions = year.expenses,
                 // The Add screen's banner is always about today, so only the current year may set it.
                 thisPeriod = if (viewingCurrentYear) {
                     BudgetStatus(
@@ -223,10 +248,9 @@ class SummaryViewModel(
                 },
                 budgetPromptOpensSheet = plans.values.any { !it.isEmpty },
                 selectedPeriodId = focusedPeriod(state.selectedPeriodId, periods, categories, currentPeriod),
-                // Keep the chosen category on a refresh; otherwise pre-pick the biggest spender so
-                // "By Category" has data the instant the user switches to it.
-                selectedCategory = state.selectedCategory?.takeIf { c -> categories.any { s -> s.category == c } }
-                    ?: categories.maxByOrNull { s -> s.totalSpent }?.category,
+                // Keep the focused category across a refresh; drop it if it no longer has a tile
+                // (renamed, deleted or folded into another) so the chart falls back to the total.
+                selectedCategory = state.selectedCategory?.takeIf { c -> categories.any { s -> s.category == c } },
             )
         }
     }

@@ -37,6 +37,11 @@ class BudgetSummaryMapperTest {
         assertEquals(0.0, food.budgetFor(firstHalf.id))       // no budget saved for that cut-off
         assertEquals(2000.0, food.budgetFor(secondHalf.id))
         assertEquals(9000.0, summary.first { it.category == "Rent" }.spentIn(secondHalf.id))
+        // Two Food rows in the first cut-off, one in the second — counted per cut-off, not just summed.
+        assertEquals(2, food.countIn(firstHalf.id))
+        assertEquals(1, food.countIn(secondHalf.id))
+        assertEquals(3, food.totalCount)
+        assertEquals(1, summary.first { it.category == "Rent" }.totalCount)
     }
 
     @Test
@@ -87,10 +92,32 @@ class BudgetSummaryMapperTest {
     }
 
     @Test
-    fun householdBucketsMatchLegacyCategories() {
-        assertEquals("Travel", SpendingBuckets.HOUSEHOLD.bucketFor("Grab"))
-        assertEquals("Gifts", SpendingBuckets.HOUSEHOLD.bucketFor("balay  kab"))
-        assertTrue(SpendingBuckets.HOUSEHOLD.matches("BILLS", "Bills"))
-        assertEquals(SpendingBuckets.OTHER, SpendingBuckets.HOUSEHOLD.bucketFor("Unknown"))
+    fun combinedCategoriesRollUpIntoTheirMain() {
+        // "Food" was slid onto "Groceries" — both keep their own ledger label, but "Food" no
+        // longer gets its own Summary row; its spend counts toward "Groceries" instead.
+        val grouped = SpendingBuckets.of(listOf("Groceries", "Food", "Rent"), groups = mapOf("Groceries" to listOf("Food")))
+        val summary = BudgetSummaryMapper.build(
+            entries = listOf(entry("Groceries", 500.0, "9/3/2026"), entry("food", 300.0, "9/4/2026")),
+            periods = periods,
+            plans = emptyMap(),
+            buckets = grouped,
+        )
+        assertEquals(setOf("Groceries", "Rent"), summary.map { it.category }.toSet())
+        assertEquals(800.0, summary.first { it.category == "Groceries" }.totalSpent)
+    }
+
+    @Test
+    fun aMainsBudgetAddsUpTheBudgetsOfTheCategoriesFoldedIntoIt() {
+        val grouped = SpendingBuckets.of(listOf("Groceries", "Food", "Rent"), groups = mapOf("Groceries" to listOf("Food")))
+        val period = periods.first()
+        val summary = BudgetSummaryMapper.build(
+            entries = listOf(entry("food", 300.0, "9/4/2026")),
+            periods = periods,
+            plans = mapOf(period.id to BudgetPlan(byBucket = mapOf("Groceries" to 1_000.0, "Food" to 500.0, "Rent" to 2_000.0))),
+            buckets = grouped,
+        )
+        // 1,000 of its own + 500 that "Food" had — the chart's budget line follows the Main's total.
+        assertEquals(1_500.0, summary.first { it.category == "Groceries" }.budgetFor(period.id))
+        assertEquals(2_000.0, summary.first { it.category == "Rent" }.budgetFor(period.id))
     }
 }

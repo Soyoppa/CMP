@@ -1,29 +1,24 @@
 package org.example.project.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,10 +30,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,12 +48,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import org.example.project.data.ledger.LedgerEntry
 import org.example.project.model.BudgetCycle
 import org.example.project.model.BudgetPeriod
 import org.example.project.model.BudgetStatus
 import org.example.project.model.CategorySummary
-import org.example.project.model.SpendingBuckets
 import org.example.project.ui.components.BounceSurface
 import org.example.project.ui.components.BudgetOverviewCard
 import org.example.project.ui.components.YearStepper
@@ -67,7 +67,6 @@ import org.example.project.ui.theme.SageBright
 import org.example.project.ui.theme.SageGreen
 import org.example.project.util.FormatUtils
 import org.example.project.viewmodel.SummaryEvent
-import org.example.project.viewmodel.SummaryViewMode
 import org.example.project.viewmodel.SummaryViewModel
 import org.example.project.viewmodel.createSummaryViewModel
 
@@ -156,20 +155,44 @@ fun SummaryScreen(
                     periods = uiState.periods,
                     selectedPeriod = uiState.selectedPeriod,
                     totalBudgetByPeriod = uiState.totalBudgetByPeriod,
-                    viewMode = uiState.viewMode,
                     selectedCategory = uiState.selectedCategory,
-                    transactions = uiState.transactions,
-                    buckets = uiState.buckets,
+                    categoryGroups = uiState.categoryGroups,
+                    actionError = uiState.actionError,
                     onPeriodSelected = { viewModel.onEvent(SummaryEvent.PeriodSelected(it)) },
                     onMonthSelected = { viewModel.onEvent(SummaryEvent.MonthSelected(it)) },
-                    onViewModeSelected = { viewModel.onEvent(SummaryEvent.ViewModeSelected(it)) },
-                    onCategorySelected = { viewModel.onEvent(SummaryEvent.CategorySelected(it)) },
+                    onCategoryTapped = { viewModel.onEvent(SummaryEvent.CategoryTapped(it)) },
+                    onCategoriesCombined = { source, into ->
+                        viewModel.onEvent(SummaryEvent.CategoriesCombined(source, into))
+                    },
+                    onUngroupRequested = { viewModel.onEvent(SummaryEvent.UngroupRequested(it)) },
                     onSetBudget = onOpenBudgets,
                 )
             }
             Spacer(Modifier.height(bottomPadding))
         }
         }
+    }
+
+    uiState.pendingUngroup?.let { main ->
+        AlertDialog(
+            onDismissRequest = { viewModel.onEvent(SummaryEvent.UngroupDismissed) },
+            shape = AppShapes.card,
+            title = { Text("Ungroup categories?", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "\"$main\" and the categories folded into it go back to their own tiles.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.onEvent(SummaryEvent.UngroupConfirmed) }) {
+                    Text("Ungroup", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.onEvent(SummaryEvent.UngroupDismissed) }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -188,15 +211,20 @@ private fun SummaryContent(
     periods: List<BudgetPeriod>,
     selectedPeriod: BudgetPeriod?,
     totalBudgetByPeriod: Map<String, Double>,
-    viewMode: SummaryViewMode,
+    /** The tile whose figures the chart and card show; null = every category added up. */
     selectedCategory: String?,
-    transactions: List<LedgerEntry>,
-    /** How a transaction's category maps onto the breakdown's rows. */
-    buckets: SpendingBuckets,
+    /** Expense categories folded under a Main category's tile (hold-and-slide combine). */
+    categoryGroups: Map<String, List<String>>,
+    /** The last combine/ungroup failure, shown inline above the tiles until the next attempt. */
+    actionError: String?,
     onPeriodSelected: (String) -> Unit,
     onMonthSelected: (String) -> Unit,
-    onViewModeSelected: (SummaryViewMode) -> Unit,
-    onCategorySelected: (String) -> Unit,
+    /** Tapped a tile: focus the chart on it, or tapped the focused one again to go back to the total. */
+    onCategoryTapped: (String) -> Unit,
+    /** Held [source]'s tile and slid it onto [into]'s. */
+    onCategoriesCombined: (source: String, into: String) -> Unit,
+    /** Held a Main category's tile — the caller asks "ungroup?" before calling back to confirm. */
+    onUngroupRequested: (main: String) -> Unit,
     onSetBudget: (() -> Unit)?,
 ) {
     // Stable accent per category (by load order), shared by the selector chips, the trend
@@ -209,14 +237,15 @@ private fun SummaryContent(
         periods.associate { period -> period.id to categories.sumOf { it.spentIn(period.id) } }
     }
 
+    // A Main category's summary already holds everything folded into it, so focusing one charts
+    // the combined total.
     val activeCategory = categories.firstOrNull { it.category == selectedCategory }
-    val byCategory = viewMode == SummaryViewMode.BY_CATEGORY && activeCategory != null
 
     // Amounts are per cut-off everywhere; the chart just aggregates them into one bar per
     // calendar month, which is far easier to scan than two cramped bars per month.
-    val periodAmounts = if (byCategory) activeCategory!!.spendByPeriod else periodTotals
+    val periodAmounts = activeCategory?.spendByPeriod ?: periodTotals
     fun budgetOf(period: BudgetPeriod): Double =
-        if (byCategory) activeCategory!!.budgetFor(period.id) else totalBudgetByPeriod[period.id] ?: 0.0
+        activeCategory?.budgetFor(period.id) ?: (totalBudgetByPeriod[period.id] ?: 0.0)
 
     val monthsInOrder = remember(periods) { periods.groupBy { it.monthKey } }
     val monthBars = remember(monthsInOrder, periodAmounts) {
@@ -234,15 +263,14 @@ private fun SummaryContent(
     val monthBudget = monthPeriods.sumOf(::budgetOf)
 
     val chartBudget = selectedPeriod?.let(::budgetOf) ?: 0.0
-    val chartAccent = if (byCategory) categoryColors[activeCategory!!.category] ?: MaterialTheme.colorScheme.primary
-                      else MaterialTheme.colorScheme.primary
+    val chartAccent = activeCategory?.let { categoryColors[it.category] } ?: MaterialTheme.colorScheme.primary
 
     val selectedTotal = selectedPeriod?.let { periodAmounts[it.id] } ?: periodAmounts.values.sum()
 
     // Past years need the year spelled out; "Sep 16–30" alone would be ambiguous.
     val periodLabel = selectedPeriod?.let { p -> if (isCurrentYear) p.label else "${p.label} $year" }
     val cardTitle = buildString {
-        if (byCategory) append("${activeCategory!!.category} · ")
+        if (activeCategory != null) append("${activeCategory.category} · ")
         append(periodLabel?.let { "$it budget" } ?: "$year")
     }
 
@@ -254,8 +282,8 @@ private fun SummaryContent(
         status = BudgetStatus(spent = selectedTotal, budget = chartBudget),
         showRemaining = selectedPeriod != null,
         periodNoun = cycle.noun,
-        // In By-Category mode the prompt would set the overall budget, which isn't what's shown.
-        onSetBudget = onSetBudget.takeIf { !byCategory },
+        // With a category focused the prompt would set the overall budget, which isn't what's shown.
+        onSetBudget = onSetBudget.takeIf { activeCategory == null },
         // Only worth showing when there's a choice to make — never when budgeting monthly.
         selector = if (monthPeriods.size > 1) {
             {
@@ -270,29 +298,6 @@ private fun SummaryContent(
         },
         modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
     )
-
-    ViewModeToggle(
-        mode = viewMode,
-        onModeSelected = onViewModeSelected,
-    )
-
-    AnimatedVisibility(
-        visible = viewMode == SummaryViewMode.BY_CATEGORY,
-        enter = fadeIn(tween(180)) + expandVertically(
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-        ),
-        exit = fadeOut(tween(140)) + shrinkVertically(tween(160)),
-    ) {
-        CategorySelector(
-            categories = categories,
-            selectedCategory = selectedCategory,
-            categoryColors = categoryColors,
-            onCategorySelected = onCategorySelected,
-        )
-    }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -321,306 +326,19 @@ private fun SummaryContent(
 
     Spacer(Modifier.height(20.dp))
 
-    // Total mode → the category breakdown for the cut-off. By Category mode → the actual
-    // line-items for the selected category + cut-off, ranked high→low.
-    AnimatedContent(
-        targetState = byCategory,
-        transitionSpec = {
-            (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
-        },
-        label = "breakdownSwap",
-    ) { showTransactions ->
-        if (showTransactions && activeCategory != null) {
-            CategoryTransactions(
-                transactions = transactions,
-                buckets = buckets,
-                category = activeCategory.category,
-                period = selectedPeriod,
-                chartedPeriods = periods,
-                accent = chartAccent,
-            )
-        } else {
-            CategoryBreakdown(
-                categories = categories,
-                selectedPeriodId = selectedPeriod?.id,
-                categoryColors = categoryColors,
-            )
-        }
-    }
+    CategoryBreakdown(
+        categories = categories,
+        selectedPeriodId = selectedPeriod?.id,
+        selectedCategory = activeCategory?.category,
+        categoryColors = categoryColors,
+        categoryGroups = categoryGroups,
+        actionError = actionError,
+        onCategoryTapped = onCategoryTapped,
+        onCategoriesCombined = onCategoriesCombined,
+        onUngroupRequested = onUngroupRequested,
+    )
 
     Spacer(Modifier.height(8.dp))
-}
-
-// ─── Per-category transactions (drill-down) ───────────────────────────────────
-
-@Composable
-private fun CategoryTransactions(
-    transactions: List<LedgerEntry>,
-    buckets: SpendingBuckets,
-    category: String,
-    /** The selected cut-off, or null for every charted one. */
-    period: BudgetPeriod?,
-    chartedPeriods: List<BudgetPeriod>,
-    accent: Color,
-) {
-    val items = remember(transactions, buckets, category, period, chartedPeriods) {
-        transactions
-            .filter {
-                buckets.bucketFor(it.category) == category &&
-                    BudgetPeriod.of(it).let { p -> if (period != null) p == period else p in chartedPeriods }
-            }
-            .sortedByDescending { it.amount }
-    }
-    val whenLabel = period?.label ?: "all cut-offs"
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CategoryGlyph(kind = categoryGlyphKind(category), color = accent, size = 18.dp)
-                Text(
-                    text = "$category · $whenLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            if (items.isNotEmpty()) {
-                Text(
-                    text = "high → low",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                )
-            }
-        }
-
-        when {
-            items.isEmpty() -> TransactionsNotice(
-                text = "No transactions recorded for $category in ${period?.label ?: "these cut-offs"}.",
-            )
-
-            else -> items.forEach { txn ->
-                TransactionRow(
-                    description = txn.description,
-                    amount = txn.amount,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransactionsNotice(text: String) {
-    Box(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun TransactionRow(
-    description: String,
-    amount: Double,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AppShapes.field)
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = formatAmount(amount),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-    }
-}
-
-// ─── View-mode toggle ─────────────────────────────────────────────────────────
-
-@Composable
-private fun ViewModeToggle(
-    mode: SummaryViewMode,
-    onModeSelected: (SummaryViewMode) -> Unit,
-) {
-    val options = listOf(
-        SummaryViewMode.TOTAL to "Total",
-        SummaryViewMode.BY_CATEGORY to "By Category",
-    )
-    val selectedIndex = options.indexOfFirst { it.first == mode }.coerceAtLeast(0)
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 4.dp)
-            .height(40.dp)
-            .clip(AppShapes.pill)
-            .background(MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        val segmentWidth = maxWidth / options.size
-        // The sliding pill IS the feedback — no ripple needed on the segments themselves.
-        val indicatorOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-            label = "toggleIndicator",
-        )
-
-        Box(
-            modifier = Modifier
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .offset(x = indicatorOffset)
-                .padding(4.dp)
-                .clip(AppShapes.pill)
-                .background(MaterialTheme.colorScheme.primary),
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            options.forEach { (optionMode, label) ->
-                val selected = optionMode == mode
-                val textColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
-                                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(200),
-                    label = "toggleText",
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(AppShapes.pill)
-                        .clickable(indication = null, interactionSource = null) {
-                            onModeSelected(optionMode)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = textColor,
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ─── Category selector ────────────────────────────────────────────────────────
-
-@Composable
-private fun CategorySelector(
-    categories: List<CategorySummary>,
-    selectedCategory: String?,
-    categoryColors: Map<String, Color>,
-    onCategorySelected: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        categories.forEach { summary ->
-            CategoryChip(
-                category = summary.category,
-                color = categoryColors[summary.category] ?: MaterialTheme.colorScheme.primary,
-                selected = summary.category == selectedCategory,
-                onClick = { onCategorySelected(summary.category) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CategoryChip(
-    category: String,
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) color.copy(alpha = 0.16f)
-                      else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f),
-        animationSpec = tween(200),
-        label = "chipBg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) color.copy(alpha = 0.55f) else Color.Transparent,
-        animationSpec = tween(200),
-        label = "chipBorder",
-    )
-
-    val bounce = rememberPressBounce(pressedScale = 0.94f)
-    Row(
-        modifier = Modifier
-            .then(bounce.modifier)
-            .heightIn(min = 40.dp)
-            .clip(AppShapes.pill)
-            .background(bg)
-            .border(width = 1.dp, color = borderColor, shape = AppShapes.pill)
-            .clickable(
-                interactionSource = bounce.interactionSource,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        CategoryGlyph(
-            kind = categoryGlyphKind(category),
-            color = color,
-            size = 16.dp,
-        )
-        Text(
-            text = category,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-    }
 }
 
 // ─── Bar chart ───────────────────────────────────────────────────────────────
@@ -855,70 +573,240 @@ private fun BudgetLegend(budget: Double) {
 
 // ─── Category breakdown ───────────────────────────────────────────────────────
 
-@Composable
-private fun CategoryBreakdown(
-    categories: List<CategorySummary>,
-    /** The selected cut-off, or null for every charted one (no budget comparison then). */
-    selectedPeriodId: String?,
-    categoryColors: Map<String, Color>,
-) {
-    fun spent(c: CategorySummary) = if (selectedPeriodId != null) c.spentIn(selectedPeriodId) else c.totalSpent
-    fun budget(c: CategorySummary) = if (selectedPeriodId != null) c.budgetFor(selectedPeriodId) else 0.0
-
-    // Most over-budget first; categories without a budget go last, biggest spend first.
-    // (NEGATIVE_INFINITY, not MIN_VALUE — that's the smallest *positive* double, which floated
-    // unbudgeted categories above every under-budget one.)
-    val sorted = remember(categories, selectedPeriodId) {
-        categories.sortedWith(
-            compareByDescending<CategorySummary> { c ->
-                val budget = budget(c)
-                if (budget > 0.0) spent(c) - budget else Double.NEGATIVE_INFINITY
-            }.thenByDescending { spent(it) }
-        )
-    }
-    val maxAmount = sorted.maxOfOrNull { spent(it) }?.takeIf { it > 0 } ?: 1.0
-
-    var showPills by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = "By Category",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 6.dp),
-        )
-
-        sorted.forEachIndexed { index, summary ->
-            val amount = spent(summary)
-            CategoryRow(
-                index = index,
-                category = summary.category,
-                amount = amount,
-                fallbackFraction = (amount / maxAmount).toFloat(),
-                budget = budget(summary),
-                barColor = categoryColors[summary.category] ?: colorForIndex(index),
-                showPills = showPills,
-                onTap = { showPills = !showPills },
-            )
+/**
+ * Press-and-hold, then drag: the held tile's pointer is followed until it lifts. Unlike
+ * `detectDragGesturesAfterLongPress` it also reports whether the finger actually travelled, so a
+ * hold that never moved can mean something else (ungroup a Main), and it swallows the lifting
+ * touch so the tile's own tap doesn't fire on release.
+ *
+ * Positions are local to the tile this modifier sits on. Meant to be the *innermost* pointer
+ * modifier (after `clickable`) so it sees — and can consume — events before the tap does.
+ */
+private fun Modifier.holdAndDrag(
+    key: Any,
+    onDragStart: (position: Offset) -> Unit,
+    onDrag: (position: Offset) -> Unit,
+    onDragEnd: (moved: Boolean) -> Unit,
+    onDragCancel: () -> Unit,
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+        onDragStart(held.position)
+        var travelled = 0f
+        val lifted = drag(held.id) { change ->
+            travelled += change.positionChange().getDistance()
+            onDrag(change.position)
+            change.consume()
+        }
+        if (lifted) {
+            currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
+            onDragEnd(travelled > viewConfiguration.touchSlop)
+        } else {
+            onDragCancel()
         }
     }
 }
 
 @Composable
-private fun CategoryRow(
+internal fun CategoryBreakdown(
+    categories: List<CategorySummary>,
+    /** The selected cut-off, or null for every charted one (no budget comparison then). */
+    selectedPeriodId: String?,
+    /** The tile the chart is focused on, if any — drawn highlighted with its budget pills open. */
+    selectedCategory: String?,
+    categoryColors: Map<String, Color>,
+    /** Expense categories folded under a Main category's tile (hold-and-slide combine). */
+    categoryGroups: Map<String, List<String>>,
+    /** The last combine/ungroup failure, shown inline above the tiles until the next attempt. */
+    actionError: String?,
+    onCategoryTapped: (String) -> Unit,
+    onCategoriesCombined: (source: String, into: String) -> Unit,
+    onUngroupRequested: (main: String) -> Unit,
+) {
+    fun spent(c: CategorySummary) = if (selectedPeriodId != null) c.spentIn(selectedPeriodId) else c.totalSpent
+    fun budget(c: CategorySummary) = if (selectedPeriodId != null) c.budgetFor(selectedPeriodId) else 0.0
+    fun count(c: CategorySummary) = if (selectedPeriodId != null) c.countIn(selectedPeriodId) else c.totalCount
+
+    // Most-used category first (by transaction count); ties fall back to biggest spend.
+    val sorted = remember(categories, selectedPeriodId) {
+        categories.sortedWith(
+            compareByDescending<CategorySummary> { count(it) }.thenByDescending { spent(it) }
+        )
+    }
+    val maxAmount = sorted.maxOfOrNull { spent(it) }?.takeIf { it > 0 } ?: 1.0
+
+    // Drag-to-combine state, shared across the whole grid: every tile reports its own bounds (in
+    // this Box's local space) so the dragged one can be hit-tested against the rest, and a ghost
+    // chip can float above them at the drag point.
+    var gridOrigin by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val tileBounds = remember { mutableStateMapOf<String, Rect>() }
+    var dragSource by remember { mutableStateOf<String?>(null) }
+    var dragPoint by remember { mutableStateOf(Offset.Zero) }
+    var dropTarget by remember { mutableStateOf<String?>(null) }
+
+    // A tile that vanished (folded into a Main, renamed, deleted) must stop being a drop target.
+    LaunchedEffect(sorted) {
+        val live = sorted.map { it.category }.toSet()
+        tileBounds.keys.retainAll(live)
+    }
+
+    fun moveDrag(source: String, local: Offset) {
+        val origin = tileBounds[source]?.topLeft ?: return
+        dragPoint = origin + local
+        dropTarget = tileBounds.entries
+            .firstOrNull { (other, bounds) -> other != source && bounds.contains(dragPoint) }
+            ?.key
+    }
+
+    fun endDrag() {
+        dragSource = null
+        dropTarget = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { gridOrigin = it },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Tap a category to chart it · hold and drag one onto another to combine",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            if (actionError != null) {
+                Text(
+                    text = actionError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+
+            // A 2-up grid of tiles rather than a list — each tile carries its own category glyph,
+            // so the grid reads as a dashboard rather than a ledger.
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                sorted.withIndex().chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { (index, summary) ->
+                            val category = summary.category
+                            val amount = spent(summary)
+                            val members = categoryGroups[category].orEmpty()
+                            val isMain = members.isNotEmpty()
+                            CategoryTile(
+                                index = index,
+                                category = category,
+                                amount = amount,
+                                fallbackFraction = (amount / maxAmount).toFloat(),
+                                budget = budget(summary),
+                                barColor = categoryColors[category] ?: colorForIndex(index),
+                                isSelected = category == selectedCategory,
+                                members = members,
+                                isBeingDragged = category == dragSource,
+                                isDropTarget = category == dropTarget,
+                                onTap = { onCategoryTapped(category) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { coords ->
+                                        gridOrigin?.let { origin -> tileBounds[category] = origin.localBoundingBoxOf(coords) }
+                                    },
+                                // Applied inside the tile, after its tap handler (see holdAndDrag).
+                                gestureModifier = Modifier.holdAndDrag(
+                                    key = category to isMain,
+                                    onDragStart = { local ->
+                                        dropTarget = null
+                                        dragSource = category
+                                        moveDrag(category, local)
+                                    },
+                                    onDrag = { local -> moveDrag(category, local) },
+                                    onDragEnd = { moved ->
+                                        val target = dropTarget
+                                        endDrag()
+                                        when {
+                                            target != null -> onCategoriesCombined(category, target)
+                                            // Held a Main without dragging it anywhere: offer to break it up.
+                                            !moved && isMain -> onUngroupRequested(category)
+                                        }
+                                    },
+                                    onDragCancel = ::endDrag,
+                                ),
+                            )
+                        }
+                        if (pair.size < 2) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        dragSource?.let { source ->
+            DraggedTileGhost(
+                category = source,
+                color = categoryColors[source] ?: MaterialTheme.colorScheme.primary,
+                point = dragPoint,
+            )
+        }
+    }
+}
+
+/** A small chip that follows the finger while a tile is held and dragged onto another one. */
+@Composable
+private fun DraggedTileGhost(category: String, color: Color, point: Offset) {
+    Row(
+        modifier = Modifier
+            .graphicsLayer {
+                translationX = point.x - 70.dp.toPx()
+                translationY = point.y - 24.dp.toPx()
+                shadowElevation = 12f
+            }
+            .clip(AppShapes.pill)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.5.dp, color, AppShapes.pill)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CategoryGlyph(kind = categoryGlyphKind(category), color = color, size = 16.dp)
+        Text(
+            text = category,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CategoryTile(
     index: Int,
     category: String,
     amount: Double,
     fallbackFraction: Float,
     budget: Double,
     barColor: Color,
-    showPills: Boolean,
+    /** The chart is focused on this tile: it's ringed and its budget pills are open. */
+    isSelected: Boolean,
+    /** Non-empty when this is a Main category: the other categories folded into its tile. */
+    members: List<String>,
+    /** Currently being held and slid onto another tile — fades out while its ghost follows the finger. */
+    isBeingDragged: Boolean,
+    /** Another tile is being dragged and is currently held over this one — a combine would land here. */
+    isDropTarget: Boolean,
     onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Hold-and-drag handling; applied after the tap handler so it can claim the touch first. */
+    gestureModifier: Modifier = Modifier,
 ) {
     val hasBudget = budget > 0.0
     val isOverBudget = hasBudget && amount > budget
@@ -927,7 +815,7 @@ private fun CategoryRow(
     val targetFraction = if (hasBudget) (amount / budget).toFloat().coerceAtMost(1f)
                          else fallbackFraction
 
-    // Fill each progress bar from empty, staggered down the list so the breakdown reads
+    // Fill each progress bar from empty, staggered across the grid so the breakdown reads
     // as curated rather than dumped — same intro language as the month bars above.
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -946,95 +834,143 @@ private fun CategoryRow(
     val overflowColor = MaterialTheme.colorScheme.error
     val remainingColor = MaterialTheme.colorScheme.secondary
 
+    // A held tile fades toward transparent (its ghost carries the visual) and a tile a drag is
+    // hovering over swells and rings in the accent colour — "drop it here" without any text.
+    val tileAlpha by animateFloatAsState(if (isBeingDragged) 0.25f else 1f, label = "tileAlpha")
+    val tileScale by animateFloatAsState(
+        targetValue = if (isDropTarget) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tileScale",
+    )
+
     val bounce = rememberPressBounce(pressedScale = 0.97f)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .then(bounce.modifier)
-            .clip(AppShapes.field)
+            .graphicsLayer {
+                alpha = tileAlpha
+                scaleX = tileScale
+                scaleY = tileScale
+            }
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                )
+            )
+            .clip(AppShapes.card)
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
+            .then(
+                when {
+                    isDropTarget -> Modifier.border(2.dp, barColor, AppShapes.card)
+                    isSelected -> Modifier.border(1.5.dp, barColor.copy(alpha = 0.7f), AppShapes.card)
+                    else -> Modifier
+                }
+            )
             .clickable(
                 interactionSource = bounce.interactionSource,
                 indication = null,
                 onClick = onTap,
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .then(gestureModifier)
+            .padding(12.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium,
-                    )
-                ),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(AppShapes.pill)
+                    .background(barColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
             ) {
-                CategoryGlyph(
-                    kind = categoryGlyphKind(category),
-                    color = barColor,
-                    size = 22.dp,
-                )
-                Text(
-                    text = category,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                CategoryGlyph(kind = categoryGlyphKind(category), color = barColor, size = 18.dp)
             }
-            AnimatedVisibility(
-                visible = showPills,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-                        expandHorizontally(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            expandFrom = Alignment.End,
-                        ),
-                exit = fadeOut(tween(140)) +
-                       shrinkHorizontally(tween(140), shrinkTowards = Alignment.End),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            // A Main category's badge: how many other categories are folded in. Holding this tile
+            // without dragging asks to ungroup.
+            if (members.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(AppShapes.pill)
+                        .background(barColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(AppShapes.pill)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = if (hasBudget) abbreviateAmount(budget) else "—",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 9.sp,
-                        )
-                    }
-                    if (hasBudget) {
-                        BudgetStatusPill(
-                            remaining = remaining,
-                            isOver = isOverBudget,
-                            remainingColor = remainingColor,
-                            overColor = overflowColor,
-                        )
-                    }
+                    Text(
+                        text = "+${members.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = barColor,
+                        fontSize = 10.sp,
+                    )
                 }
             }
         }
 
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(10.dp))
+
+        Text(
+            text = category,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (members.isNotEmpty()) {
+            Text(
+                text = "incl. ${members.joinToString(", ")}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isSelected,
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                    expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+        ) {
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(AppShapes.pill)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (hasBudget) abbreviateAmount(budget) else "—",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 9.sp,
+                    )
+                }
+                if (hasBudget) {
+                    BudgetStatusPill(
+                        remaining = remaining,
+                        isOver = isOverBudget,
+                        remainingColor = remainingColor,
+                        overColor = overflowColor,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         Box(
             modifier = Modifier

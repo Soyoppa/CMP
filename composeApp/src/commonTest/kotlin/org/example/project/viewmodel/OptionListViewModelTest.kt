@@ -83,4 +83,17 @@ class OptionListViewModelTest {
         assertEquals("\"food\" is already in the list.", vm.uiState.value.error)
         assertEquals(listOf("Food"), vm.uiState.value.items)
     }
+
+    @Test
+    fun groupNotesTellAMainFromACategoryFoldedUnderIt() {
+        val state = OptionListUiState(
+            tabs = listOf(OptionList.EXPENSE_CATEGORIES),
+            categoryGroups = mapOf("Groceries" to listOf("Food", "Dining")),
+        )
+        assertEquals("Main · combines Food, Dining", state.groupNote("Groceries"))
+        assertEquals("Combined into Groceries", state.groupNote("Food"))
+        assertNull(state.groupNote("Rent"))
+        // Only the expense list has groups; the same name elsewhere carries no note.
+        assertNull(state.copy(selected = OptionList.PAYMENT_MODES, tabs = listOf(OptionList.PAYMENT_MODES)).groupNote("Food"))
+    }
 }

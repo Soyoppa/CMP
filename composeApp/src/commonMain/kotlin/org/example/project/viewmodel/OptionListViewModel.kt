@@ -22,6 +22,8 @@ data class OptionListUiState(
     val loadError: String? = null,
     /** The selected list's items, in the user's order. */
     val items: List<String> = emptyList(),
+    /** Expense categories folded under a Main category's Summary tile (Main -> its other members). */
+    val categoryGroups: Map<String, List<String>> = emptyMap(),
     val draft: String = "",
     /** The item being renamed, and the text typed for it. */
     val renaming: String? = null,
@@ -35,6 +37,18 @@ data class OptionListUiState(
     val renamesPastTransactions: Boolean = true,
 ) {
     val canAdd: Boolean get() = draft.isNotBlank() && !isSaving
+
+    /**
+     * How [item] sits in the Summary's combined tiles, spelled out so it's clear which names are a
+     * Main and which are folded under one — either can be renamed right here. Null for anything
+     * that isn't part of a grouping (and for every list but expense categories).
+     */
+    fun groupNote(item: String): String? {
+        if (selected != OptionList.EXPENSE_CATEGORIES) return null
+        categoryGroups[item]?.takeIf { it.isNotEmpty() }?.let { return "Main · combines ${it.joinToString(", ")}" }
+        return categoryGroups.entries.firstOrNull { (main, members) -> main != item && item in members }
+            ?.let { (main, _) -> "Combined into $main" }
+    }
 }
 
 sealed interface OptionListEvent {
@@ -81,6 +95,7 @@ class OptionListViewModel(
                         isLoading = configState.isLoading,
                         loadError = configState.error,
                         items = configState.config.items(it.selected),
+                        categoryGroups = configState.config.categoryGroups,
                     )
                 }
             }

@@ -21,6 +21,7 @@ import org.example.project.data.ledger.LabelField
 import org.example.project.data.ledger.LedgerDataSource
 import org.example.project.data.ledger.LedgerEntry
 import org.example.project.data.ledger.LedgerYear
+import org.example.project.domain.config.RenameOptionUseCase
 import org.example.project.model.BudgetCycle
 import org.example.project.model.BudgetPeriod
 import org.example.project.model.BudgetPlan
@@ -107,5 +108,48 @@ class SummaryViewModelTest {
 
         assertEquals(500.0, vm.uiState.value.thisPeriod?.spent)
         assertEquals(1_500.0, vm.uiState.value.thisPeriod?.remaining)
+    }
+
+    @Test
+    fun combiningCategoriesMakesTheMainsFigureTheCombinedTotalAndFollowsRenames() = runTest {
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        config.addOption(OptionList.EXPENSE_CATEGORIES, "Groceries")
+        config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
+        val vm = SummaryViewModel(ledger, config, LedgerProfile.STANDARD)
+        val today = DateUtils.getCurrentDateFormatted()
+        ledger.addTransaction(Transaction(date = today, description = "Rice", outflow = 300.0, category = "Groceries"))
+        ledger.addTransaction(Transaction(date = today, description = "Lunch", outflow = 200.0, category = "Food"))
+        val period = vm.uiState.value.currentPeriod.id
+
+        vm.onEvent(SummaryEvent.CategoriesCombined(source = "Food", into = "Groceries"))
+
+        // One tile now, carrying both categories' spend — that's what the bar chart plots.
+        val state = vm.uiState.value
+        assertEquals(listOf("Groceries"), state.categories.map { it.category })
+        assertEquals(500.0, state.categories.single().spentIn(period))
+        assertEquals(mapOf("Groceries" to listOf("Food")), state.categoryGroups)
+
+        // Renaming the Main (or a member) from Settings keeps the group and its total intact.
+        RenameOptionUseCase(config, ledger)(OptionList.EXPENSE_CATEGORIES, "Groceries", "Household").getOrThrow()
+        assertEquals(listOf("Household"), vm.uiState.value.categories.map { it.category })
+        assertEquals(mapOf("Household" to listOf("Food")), vm.uiState.value.categoryGroups)
+    }
+
+    @Test
+    fun tappingATileFocusesItAndTappingAgainClearsTheFocus() = runTest {
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
+        val vm = SummaryViewModel(ledger, config, LedgerProfile.STANDARD)
+
+        vm.onEvent(SummaryEvent.CategoryTapped("Food"))
+        assertEquals("Food", vm.uiState.value.selectedCategory)
+        vm.onEvent(SummaryEvent.CategoryTapped("Food"))
+        assertEquals(null, vm.uiState.value.selectedCategory)
+
+        // Folding the focused tile into another drops the focus instead of leaving a dead one.
+        config.addOption(OptionList.EXPENSE_CATEGORIES, "Groceries")
+        vm.onEvent(SummaryEvent.CategoryTapped("Food"))
+        vm.onEvent(SummaryEvent.CategoriesCombined(source = "Food", into = "Groceries"))
+        assertEquals(null, vm.uiState.value.selectedCategory)
     }
 }

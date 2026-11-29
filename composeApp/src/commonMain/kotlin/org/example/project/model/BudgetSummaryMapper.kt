@@ -4,8 +4,8 @@ import org.example.project.data.ledger.LedgerEntry
 
 /**
  * Builds the Summary screen's [CategorySummary] rows from the raw ledger. Each expense is rolled
- * up into its display bucket ([SpendingBuckets.bucketFor]) and summed per cut-off; budgets come
- * from each cut-off's saved [BudgetPlan].
+ * up into its display bucket ([SpendingBuckets.bucketFor]) and summed (and counted) per cut-off;
+ * budgets come from each cut-off's saved [BudgetPlan].
  *
  * Pure and deterministic so it stays trivially testable and cheap to run off the ledger.
  */
@@ -26,17 +26,25 @@ object BudgetSummaryMapper {
     ): List<CategorySummary> {
         val periodIds = periods.map { it.id }
         val cycle = periods.firstOrNull()?.cycle ?: BudgetCycle.CUT_OFF
-        fun zeroed(): MutableMap<String, Double> = periodIds.associateWithTo(LinkedHashMap()) { 0.0 }
+        fun zeroedAmounts(): MutableMap<String, Double> = periodIds.associateWithTo(LinkedHashMap()) { 0.0 }
+        fun zeroedCounts(): MutableMap<String, Int> = periodIds.associateWithTo(LinkedHashMap()) { 0 }
 
         // Seed the canonical buckets so they always appear (even at zero) in a stable order.
         val spendByBucket = LinkedHashMap<String, MutableMap<String, Double>>()
-        buckets.names.forEach { bucket -> spendByBucket[bucket] = zeroed() }
+        val countByBucket = LinkedHashMap<String, MutableMap<String, Int>>()
+        buckets.names.forEach { bucket ->
+            spendByBucket[bucket] = zeroedAmounts()
+            countByBucket[bucket] = zeroedCounts()
+        }
 
         entries.forEach { entry ->
             val periodId = BudgetPeriod.of(entry, cycle)?.id ?: return@forEach
             if (periodId !in periodIds) return@forEach
-            val spend = spendByBucket.getOrPut(buckets.bucketFor(entry.category)) { zeroed() }
+            val bucket = buckets.bucketFor(entry.category)
+            val spend = spendByBucket.getOrPut(bucket) { zeroedAmounts() }
             spend[periodId] = (spend[periodId] ?: 0.0) + entry.amount
+            val count = countByBucket.getOrPut(bucket) { zeroedCounts() }
+            count[periodId] = (count[periodId] ?: 0) + 1
         }
 
         return spendByBucket.entries
@@ -45,8 +53,9 @@ object BudgetSummaryMapper {
                     category = bucket,
                     spendByPeriod = spend,
                     budgetByPeriod = periodIds
-                        .mapNotNull { id -> plans[id]?.byBucket?.get(bucket)?.takeIf { it > 0.0 }?.let { id to it } }
+                        .mapNotNull { id -> plans[id]?.let { buckets.budgetIn(it, bucket) }?.takeIf { it > 0.0 }?.let { id to it } }
                         .toMap(),
+                    countByPeriod = countByBucket[bucket].orEmpty(),
                 )
             }
             // "Other" only earns a row when it actually holds spend (or a budget) — never as noise.

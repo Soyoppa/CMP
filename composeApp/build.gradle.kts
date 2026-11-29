@@ -111,6 +111,11 @@ kotlin {
             implementation("io.ktor:ktor-client-mock:3.0.3")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
         }
+        jvmTest.dependencies {
+            // Drives the Summary tiles' hold-and-drag gesture with synthetic touch input.
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+        }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)

@@ -142,6 +142,7 @@ private fun OptionListScreen(
                         OptionRow(
                             name = item,
                             list = state.selected,
+                            note = state.groupNote(item),
                             enabled = !state.isSaving,
                             onRename = { onEvent(OptionListEvent.RenameClicked(item)) },
                             onDelete = { onEvent(OptionListEvent.DeleteClicked(item)) },
@@ -275,6 +276,8 @@ private fun AddItemRow(
 private fun OptionRow(
     name: String,
     list: OptionList,
+    /** e.g. "Main · combines Food" — how this name sits in the Summary's combined tiles. */
+    note: String?,
     enabled: Boolean,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -294,15 +297,25 @@ private fun OptionRow(
         } else {
             CategoryGlyph(kind = categoryGlyphKind(name), color = MaterialTheme.colorScheme.primary, size = 22.dp)
         }
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (note != null) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         BounceSurface(
             onClick = onDelete,
             enabled = enabled,
