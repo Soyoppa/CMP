@@ -35,6 +35,7 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
             lastIncomeCategory = preferences.lastIncomeCategory.orEmpty(),
             lastPaymentMode = preferences.lastPaymentMode.orEmpty(),
             categoryGroups = preferences.categoryGroups.orEmpty(),
+            excludedCategoryPatterns = preferences.excludedCategoryPatterns.orEmpty(),
         )
     }
 
@@ -63,6 +64,11 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
 
     override suspend fun saveCategoryGroups(groups: Map<String, List<String>>) {
         val next = loadPreferences().copy(categoryGroups = groups)
+        store.write(PREFERENCES_KEY, json.encodeToString(StoredPreferences.serializer(), next))
+    }
+
+    override suspend fun saveExcludedCategoryPatterns(patterns: List<String>) {
+        val next = loadPreferences().copy(excludedCategoryPatterns = patterns)
         store.write(PREFERENCES_KEY, json.encodeToString(StoredPreferences.serializer(), next))
     }
 
@@ -95,6 +101,7 @@ class DeviceConfigStore(private val store: DeviceStore) : ConfigStore {
         val lastIncomeCategory: String? = null,
         val lastPaymentMode: String? = null,
         val categoryGroups: Map<String, List<String>>? = null,
+        val excludedCategoryPatterns: List<String>? = null,
     ) {
         /** An unknown (or never-saved) value reads as the default cycle. */
         fun cycle(): BudgetCycle = BudgetCycle.entries.firstOrNull { it.name == budgetCycle } ?: BudgetCycle.CUT_OFF

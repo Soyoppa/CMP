@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -24,12 +26,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -44,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,6 +175,14 @@ fun SettingsScreen(
                     onClick = onOpenPaymentStatus,
                 )
             }
+            ExcludedCategoriesCard(
+                patterns = uiState.excludedPatterns,
+                draft = uiState.excludedPatternDraft,
+                isAdding = uiState.isAddingExcludedPattern,
+                onDraftChange = { viewModel.onEvent(SettingsEvent.ExcludedPatternDraftChanged(it)) },
+                onAdd = { viewModel.onEvent(SettingsEvent.ExcludedPatternAdded) },
+                onRemove = { viewModel.onEvent(SettingsEvent.ExcludedPatternRemoved(it)) },
+            )
         }
 
         SettingsSection(title = "Appearance") {
@@ -460,6 +475,125 @@ private fun AccountRow(email: String?, onSignOut: () -> Unit) {
                 text = "Sign out",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Free-text substrings (case-insensitive) that filter a matching-category entry out everywhere —
+ * Summary, Budgets, Transaction History, Paid & Unpaid, and the AI assistant — see
+ * [org.example.project.model.UserConfig.isExcluded]. Unlike the category/payment-mode lists, these
+ * aren't a user-facing list of real categories, so they live inline here rather than on their own
+ * screen: no renaming, no relabeling past rows, just an add/remove chip list.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExcludedCategoriesCard(
+    patterns: List<String>,
+    draft: String,
+    isAdding: Boolean,
+    onDraftChange: (String) -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.field)
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "Exclude categories",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = "A category containing this text is left out everywhere, not just the Summary.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (patterns.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                patterns.forEach { pattern -> ExcludedPatternChip(pattern = pattern, onRemove = { onRemove(pattern) }) }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = "e.g. \"test\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    )
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onAdd() }),
+                shape = AppShapes.field,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            BounceSurface(
+                onClick = onAdd,
+                enabled = !isAdding && draft.isNotBlank(),
+                shape = AppShapes.pill,
+                color = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
+            ) {
+                Text(
+                    text = "Add",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExcludedPatternChip(pattern: String, onRemove: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(AppShapes.pill)
+            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f))
+            .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+    ) {
+        Text(
+            text = pattern,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(AppShapes.pill)
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "\u00D7",
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

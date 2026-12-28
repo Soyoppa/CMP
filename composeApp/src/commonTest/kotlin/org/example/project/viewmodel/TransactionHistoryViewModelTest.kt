@@ -12,12 +12,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.example.project.data.config.DeviceConfigStore
+import org.example.project.data.device.InMemoryDeviceStore
 import org.example.project.data.ledger.AddTransactionResult
 import org.example.project.data.ledger.LabelField
 import org.example.project.data.ledger.LedgerDataSource
 import org.example.project.data.ledger.LedgerEntry
 import org.example.project.data.ledger.LedgerYear
 import org.example.project.model.Transaction
+import org.example.project.repository.ConfigRepository
 import org.example.project.repository.LedgerRepository
 import org.example.project.util.DateUtils
 import org.example.project.util.UserFacingException
@@ -47,8 +50,9 @@ class TransactionHistoryViewModelTest {
     private val rent = LedgerEntry(id = "c", description = "Rent", amount = 9000.0, category = "Rent", monthNumber = 4, date = "$year-04-01")
 
     private lateinit var ledger: FakeLedger
+    private val config = ConfigRepository(DeviceConfigStore(InMemoryDeviceStore()))
 
-    private fun viewModel() = TransactionHistoryViewModel(LedgerRepository(ledger))
+    private fun viewModel() = TransactionHistoryViewModel(LedgerRepository(ledger, config))
 
     @BeforeTest
     fun setUp() {

@@ -30,6 +30,12 @@ data class UserConfig(
      * not a separate label, so renaming or deleting it behaves exactly like any other category.
      */
     val categoryGroups: Map<String, List<String>> = emptyMap(),
+    /**
+     * Substrings (case-insensitive) that filter a ledger entry out everywhere — Summary, Budgets,
+     * Transaction History, Paid & Unpaid, and the AI assistant's context — the moment any of them
+     * is found in its category. Set from Settings; see [isExcluded].
+     */
+    val excludedCategoryPatterns: List<String> = emptyList(),
 ) {
     fun items(list: OptionList): List<String> = lists[list].orEmpty()
 
@@ -44,6 +50,10 @@ data class UserConfig(
         categoryGroups.entries.firstOrNull { (main, members) -> main != category && category in members }?.key
 
     fun withItems(list: OptionList, items: List<String>): UserConfig = copy(lists = lists + (list to items))
+
+    /** True when [category] contains any of [excludedCategoryPatterns] (case-insensitive). */
+    fun isExcluded(category: String): Boolean =
+        excludedCategoryPatterns.any { pattern -> pattern.isNotBlank() && category.contains(pattern, ignoreCase = true) }
 
     /** The budget saved for [period], if it has one. */
     fun planFor(period: BudgetPeriod): BudgetPlan? = budgets[period.id]?.takeUnless { it.isEmpty }

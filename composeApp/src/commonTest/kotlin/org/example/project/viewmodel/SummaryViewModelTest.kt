@@ -59,7 +59,7 @@ class SummaryViewModelTest {
     /** Regression: a failing ledger read used to crash the app (async child failed the launch). */
     @Test
     fun ledgerFailureBecomesErrorStateInsteadOfCrashing() = runTest {
-        val vm = SummaryViewModel(LedgerRepository(FailingLedger), config, LedgerProfile.STANDARD)
+        val vm = SummaryViewModel(LedgerRepository(FailingLedger, config), config, LedgerProfile.STANDARD)
 
         assertFalse(vm.uiState.value.isLoading)
         assertEquals(
@@ -70,7 +70,7 @@ class SummaryViewModelTest {
 
     @Test
     fun followsNewTransactionsAndBudgetsWithoutARefresh() = runTest {
-        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device), config)
         config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
         val vm = SummaryViewModel(ledger, config, LedgerProfile.STANDARD)
         assertEquals(0.0, vm.uiState.value.thisPeriod?.spent)
@@ -87,7 +87,7 @@ class SummaryViewModelTest {
 
     @Test
     fun monthlyCycleChartsOnePeriodPerMonth() = runTest {
-        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device), config)
         config.setCycle(BudgetCycle.MONTHLY).getOrThrow()
         config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
         val today = DateUtils.today()
@@ -112,7 +112,7 @@ class SummaryViewModelTest {
 
     @Test
     fun combiningCategoriesMakesTheMainsFigureTheCombinedTotalAndFollowsRenames() = runTest {
-        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device), config)
         config.addOption(OptionList.EXPENSE_CATEGORIES, "Groceries")
         config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
         val vm = SummaryViewModel(ledger, config, LedgerProfile.STANDARD)
@@ -137,7 +137,7 @@ class SummaryViewModelTest {
 
     @Test
     fun tappingATileFocusesItAndTappingAgainClearsTheFocus() = runTest {
-        val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+        val ledger = LedgerRepository(DeviceLedgerDataSource(device), config)
         config.addOption(OptionList.EXPENSE_CATEGORIES, "Food")
         val vm = SummaryViewModel(ledger, config, LedgerProfile.STANDARD)
 

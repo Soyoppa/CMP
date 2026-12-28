@@ -346,31 +346,35 @@ private fun SummaryContent(
         modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
     )
 
-    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         YearStepper(
             year = year,
             canGoBack = canGoBack,
             // Later years can't have entries yet, so forward stops at the current one.
             canGoForward = !isCurrentYear,
             onYearChange = onYearChange,
-            modifier = Modifier.align(Alignment.Center),
         )
         ChartModeToggle(
             trend = trendMode,
             onChange = onTrendModeChange,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
         )
     }
 
     if (trendMode) {
-        CategoryTrendChart(
-            monthKeys = monthBars.map { it.key },
-            monthLabels = monthBars.map { it.label },
-            series = trendSeries,
-            selectedMonthKey = selectedPeriod?.monthKey,
-            selectedCategory = activeCategory?.category,
-            onMonthSelected = onMonthSelected,
-        )
+        ChartCard {
+            CategoryTrendChart(
+                monthKeys = monthBars.map { it.key },
+                monthLabels = monthBars.map { it.label },
+                series = trendSeries,
+                selectedMonthKey = selectedPeriod?.monthKey,
+                selectedCategory = activeCategory?.category,
+                onMonthSelected = onMonthSelected,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         TrendLegend(
             series = trendSeries,
@@ -382,13 +386,24 @@ private fun SummaryContent(
         )
         ScrollForCategoriesHint()
     } else {
-        MonthBarChart(
-            months = monthBars,
-            selectedMonthKey = selectedPeriod?.monthKey,
-            budget = monthBudget,
-            selectedBarColor = chartAccent,
-            onMonthSelected = onMonthSelected,
-        )
+        ChartCard {
+            MonthBarChart(
+                months = monthBars,
+                selectedMonthKey = selectedPeriod?.monthKey,
+                budget = monthBudget,
+                selectedBarColor = chartAccent,
+                onMonthSelected = onMonthSelected,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TotalChip(
+                isSelected = activeCategory == null,
+                onClick = { selectedCategory?.let(onCategoryTapped) },
+            )
+        }
         if (monthBudget > 0) {
             BudgetLegend(budget = monthBudget)
         }
@@ -409,6 +424,25 @@ private fun SummaryContent(
     )
 
     Spacer(Modifier.height(8.dp))
+}
+
+/**
+ * The rounded surface the Bars/Trend chart sits in — same card chrome as [BudgetOverviewCard],
+ * so the chart reads as its own section rather than floating loose on the screen background.
+ * The legend/budget-line caption underneath stays outside it, same as the mockup this followed.
+ */
+@Composable
+private fun ChartCard(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(AppShapes.card)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(top = 16.dp, bottom = 10.dp),
+    ) {
+        content()
+    }
 }
 
 // ─── Bar chart ───────────────────────────────────────────────────────────────
@@ -826,6 +860,36 @@ private fun CategoryTrendChart(
 private val TrendPointRadius = 3.dp
 
 /**
+ * "Back to everything" chip — tapping a category tile/chip focuses the chart and budget card
+ * on just that one, and this is the explicit way back to the combined total, rather than relying
+ * on the less discoverable "tap the same one again to deselect" gesture.
+ */
+@Composable
+private fun TotalChip(isSelected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(AppShapes.pill)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                else MaterialTheme.colorScheme.surfaceContainer,
+            )
+            .then(
+                if (isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, AppShapes.pill) else Modifier,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = "Total",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
  * Colored chips, one per category — a chip's own tinted background carries its color, rather
  * than relying on a small glyph swatch inside a dense text row, so a glance at the legend is
  * enough to match a chip to its line even when two categories' names run long. Biggest-first so
@@ -855,6 +919,10 @@ private fun TrendLegend(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        TotalChip(
+            isSelected = selectedCategory == null,
+            onClick = { selectedCategory?.let(onCategoryTapped) },
+        )
         sorted.forEach { line ->
             val isFocused = selectedCategory == line.category
             val focused = selectedCategory == null || isFocused
@@ -1194,37 +1262,64 @@ internal fun CategoryBreakdown(
                 category = source,
                 color = categoryColors[source] ?: MaterialTheme.colorScheme.primary,
                 point = dragPoint,
+                originalSize = tileBounds[source]?.size ?: Size(480f, 420f),
             )
         }
     }
 }
 
-/** A small chip that follows the finger while a tile is held and dragged onto another one. */
+private const val DragGhostScale = 0.6f // 3/5 of the tile's own footprint, once picked up.
+
+/**
+ * The tile's own card — shrunk to [DragGhostScale] of its footprint — follows the finger while
+ * held and dragged onto another one, rather than morphing into an unrelated pill shape: it should
+ * still read as "the same card", just lifted.
+ */
 @Composable
-private fun DraggedTileGhost(category: String, color: Color, point: Offset) {
-    Row(
+private fun DraggedTileGhost(category: String, color: Color, point: Offset, originalSize: Size) {
+    val density = LocalDensity.current
+    val width = with(density) { (originalSize.width * DragGhostScale).toDp() }
+    val height = with(density) { (originalSize.height * DragGhostScale).toDp() }
+
+    // Starts at the tile's full size and eases down to the 3/5-scale box right as it's picked up.
+    var shrunk by remember(category) { mutableStateOf(false) }
+    LaunchedEffect(category) { shrunk = true }
+    val scale by animateFloatAsState(
+        targetValue = if (shrunk) 1f else 1f / DragGhostScale,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "dragGhostScale",
+    )
+
+    Box(
         modifier = Modifier
+            .size(width, height)
             .graphicsLayer {
-                translationX = point.x - 70.dp.toPx()
-                translationY = point.y - 24.dp.toPx()
+                translationX = point.x - width.toPx() / 2f
+                translationY = point.y - height.toPx() / 2f
                 shadowElevation = 12f
+                scaleX = scale
+                scaleY = scale
             }
-            .clip(AppShapes.pill)
+            .clip(AppShapes.card)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .border(1.5.dp, color, AppShapes.pill)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .border(1.5.dp, color, AppShapes.card),
+        contentAlignment = Alignment.Center,
     ) {
-        CategoryGlyph(kind = categoryGlyphKind(category), color = color, size = 16.dp)
-        Text(
-            text = category,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(8.dp),
+        ) {
+            CategoryGlyph(kind = categoryGlyphKind(category), color = color, size = 18.dp)
+            Text(
+                text = category,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

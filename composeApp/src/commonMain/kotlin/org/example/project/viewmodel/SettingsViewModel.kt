@@ -12,6 +12,7 @@ import org.example.project.SessionGraph
 import org.example.project.auth.AppUser
 import org.example.project.auth.SessionRepository
 import org.example.project.model.BudgetCycle
+import org.example.project.model.UserConfig
 import org.example.project.util.DateUtils
 import org.example.project.util.FormatUtils
 import org.example.project.util.toUserMessage
@@ -43,6 +44,10 @@ data class SettingsUiState(
     val isErasing: Boolean = false,
     val isTestingRead: Boolean = false,
     val readResult: DiagnosticResult = DiagnosticResult.Idle,
+    /** Substrings that filter a matching-category entry out everywhere; see [UserConfig.isExcluded]. */
+    val excludedPatterns: List<String> = emptyList(),
+    val excludedPatternDraft: String = "",
+    val isAddingExcludedPattern: Boolean = false,
     val error: String? = null,
 )
 
@@ -54,6 +59,9 @@ sealed interface SettingsEvent {
     data object EraseDismissed : SettingsEvent
     data class SheetsToggled(val enabled: Boolean) : SettingsEvent
     data object TestReadClicked : SettingsEvent
+    data class ExcludedPatternDraftChanged(val text: String) : SettingsEvent
+    data object ExcludedPatternAdded : SettingsEvent
+    data class ExcludedPatternRemoved(val pattern: String) : SettingsEvent
     data object ErrorShown : SettingsEvent
 }
 
@@ -90,6 +98,7 @@ class SettingsViewModel(
                         expenseCategoryCount = config.expenseCategories.size,
                         incomeCategoryCount = config.incomeCategories.size,
                         paymentModeCount = config.paymentModes.size,
+                        excludedPatterns = config.excludedCategoryPatterns,
                     )
                 }
             }
@@ -105,6 +114,9 @@ class SettingsViewModel(
             SettingsEvent.EraseConfirmed -> erase()
             is SettingsEvent.SheetsToggled -> toggleSheets(event.enabled)
             SettingsEvent.TestReadClicked -> testRead()
+            is SettingsEvent.ExcludedPatternDraftChanged -> _uiState.update { it.copy(excludedPatternDraft = event.text) }
+            SettingsEvent.ExcludedPatternAdded -> addExcludedPattern()
+            is SettingsEvent.ExcludedPatternRemoved -> removeExcludedPattern(event.pattern)
             SettingsEvent.ErrorShown -> _uiState.update { it.copy(error = null) }
         }
     }
@@ -148,6 +160,35 @@ class SettingsViewModel(
                 _uiState.update {
                     it.copy(isSwitchingSheets = false, sheetsEnabled = !enabled, error = e.toUserMessage("Couldn't switch ledgers."))
                 }
+            }
+        }
+    }
+
+    private fun addExcludedPattern() {
+        val draft = _uiState.value.excludedPatternDraft
+        if (_uiState.value.isAddingExcludedPattern || draft.isBlank()) return
+        _uiState.update { it.copy(isAddingExcludedPattern = true) }
+        viewModelScope.launch {
+            val result = session.config.addExcludedPattern(draft)
+            result.onSuccess { session.ledger.invalidate() }
+            _uiState.update {
+                it.copy(
+                    isAddingExcludedPattern = false,
+                    // Only clear the draft once it's actually saved — a failure keeps it so the
+                    // user can fix a typo rather than retyping the whole thing.
+                    excludedPatternDraft = if (result.isSuccess) "" else it.excludedPatternDraft,
+                    error = result.exceptionOrNull()?.toUserMessage("Couldn't add that."),
+                )
+            }
+        }
+    }
+
+    private fun removeExcludedPattern(pattern: String) {
+        viewModelScope.launch {
+            val result = session.config.removeExcludedPattern(pattern)
+            result.onSuccess { session.ledger.invalidate() }
+            result.onFailure { e ->
+                _uiState.update { it.copy(error = e.toUserMessage("Couldn't remove that.")) }
             }
         }
     }

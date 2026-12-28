@@ -93,7 +93,8 @@ object AppContainer {
         return when (user) {
             AppUser.Device -> {
                 val device = deviceData ?: error("Device sessions need device storage")
-                SessionGraph(user, profile, LedgerRepository(device.ledger), ConfigRepository(device.config, profile))
+                val config = ConfigRepository(device.config, profile)
+                SessionGraph(user, profile, LedgerRepository(device.ledger, config), config)
             }
             is AppUser.Account -> {
                 val ledger = if (user.ledgerSource == LedgerSource.SHEETS) {
@@ -101,7 +102,8 @@ object AppContainer {
                 } else {
                     FirestoreLedgerDataSource(firestore, user.uid)
                 }
-                SessionGraph(user, profile, LedgerRepository(ledger), ConfigRepository(CloudConfigStore(firestore, user.uid), profile))
+                val config = ConfigRepository(CloudConfigStore(firestore, user.uid), profile)
+                SessionGraph(user, profile, LedgerRepository(ledger, config), config)
             }
         }
     }

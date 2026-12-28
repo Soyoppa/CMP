@@ -160,6 +160,29 @@ class ConfigRepository(
         config.copy(categoryGroups = groups) to Unit
     }
 
+    /**
+     * Adds a category-matching substring to the exclude list (see [UserConfig.isExcluded]) — any
+     * ledger entry whose category contains it, anywhere and case-insensitively, is filtered out
+     * everywhere: Summary, Budgets, Transaction History, Paid & Unpaid, and the AI assistant.
+     */
+    suspend fun addExcludedPattern(rawPattern: String): Result<Unit> = mutate { config ->
+        val pattern = rawPattern.trim()
+        if (pattern.isEmpty()) throw UserFacingException("Type something to match first.")
+        if (config.excludedCategoryPatterns.any { it.equals(pattern, ignoreCase = true) }) {
+            throw UserFacingException("\"$pattern\" is already excluded.")
+        }
+        val next = config.excludedCategoryPatterns + pattern
+        store.saveExcludedCategoryPatterns(next)
+        config.copy(excludedCategoryPatterns = next) to Unit
+    }
+
+    /** Removes a previously-added exclude pattern. */
+    suspend fun removeExcludedPattern(pattern: String): Result<Unit> = mutate { config ->
+        val next = config.excludedCategoryPatterns - pattern
+        store.saveExcludedCategoryPatterns(next)
+        config.copy(excludedCategoryPatterns = next) to Unit
+    }
+
     suspend fun saveBudget(period: BudgetPeriod, plan: BudgetPlan): Result<Unit> = mutate { config ->
         store.saveBudget(period.id, plan)
         config.copy(budgets = config.budgets + (period.id to plan)) to Unit

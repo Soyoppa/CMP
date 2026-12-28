@@ -10,25 +10,38 @@ import org.example.project.data.ledger.LedgerDataSource
 import org.example.project.data.ledger.LedgerEntry
 import org.example.project.data.ledger.LedgerYear
 import org.example.project.model.Transaction
+import org.example.project.model.UserConfig
 
 /**
  * The session's ledger — the only way screens read or write transactions. Bound to one
  * [LedgerDataSource] for the whole session (device, cloud, or the developer-only sheet; see
  * [org.example.project.SessionGraph]), so a screen can never read the wrong ledger.
  *
+ * Rows matching a user-set exclude pattern ([UserConfig.isExcluded]) are dropped from every read,
+ * so every screen — Summary, Budgets, Transaction History, Paid & Unpaid, AI context — stays
+ * consistent without each filtering it separately.
+ *
  * [revision] ticks after every change, so every open screen reloads on its own — adding an
  * expense updates the Summary without anyone wiring a refresh call.
  */
-class LedgerRepository(private val source: LedgerDataSource) {
+class LedgerRepository(
+    private val source: LedgerDataSource,
+    private val config: ConfigRepository,
+) {
 
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
-    /** One calendar year of rows, plus how far back the ledger goes. */
-    suspend fun readYear(year: Int): LedgerYear = source.readYear(year)
+    /** One calendar year of rows (already exclude-filtered), plus how far back the ledger goes. */
+    suspend fun readYear(year: Int): LedgerYear {
+        val ledgerYear = source.readYear(year)
+        config.ensureLoaded()
+        if (config.config.excludedCategoryPatterns.isEmpty()) return ledgerYear
+        return ledgerYear.copy(entries = ledgerYear.entries.filterNot { config.config.isExcluded(it.category) })
+    }
 
     /** [year]'s expense rows — the Summary, Paid & Unpaid and AI context all work per year. */
-    suspend fun expensesIn(year: Int): List<LedgerEntry> = source.readYear(year).expenses
+    suspend fun expensesIn(year: Int): List<LedgerEntry> = readYear(year).expenses
 
     suspend fun addTransaction(transaction: Transaction): AddTransactionResult =
         source.addTransaction(transaction).also { if (it.success) changed() }

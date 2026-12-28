@@ -25,7 +25,7 @@ class OptionListViewModelTest {
 
     private val device = InMemoryDeviceStore()
     private val config = ConfigRepository(DeviceConfigStore(device))
-    private val ledger = LedgerRepository(DeviceLedgerDataSource(device))
+    private val ledger = LedgerRepository(DeviceLedgerDataSource(device), config)
 
     private fun viewModel() = OptionListViewModel(
         tabs = listOf(OptionList.EXPENSE_CATEGORIES, OptionList.INCOME_CATEGORIES),

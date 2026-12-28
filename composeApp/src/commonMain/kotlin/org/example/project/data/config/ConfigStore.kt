@@ -26,4 +26,7 @@ interface ConfigStore {
 
     /** Persists which expense categories are folded under a Main category's Summary tile. */
     suspend fun saveCategoryGroups(groups: Map<String, List<String>>)
+
+    /** Persists the category-matching substrings that filter entries out everywhere. */
+    suspend fun saveExcludedCategoryPatterns(patterns: List<String>)
 }
