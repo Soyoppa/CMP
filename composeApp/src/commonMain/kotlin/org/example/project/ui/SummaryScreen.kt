@@ -339,6 +339,7 @@ private fun SummaryContent(
     if (trendMode) {
         CategoryTrendChart(
             monthKeys = monthBars.map { it.key },
+            monthLabels = monthBars.map { it.label },
             series = trendSeries,
             selectedMonthKey = selectedPeriod?.monthKey,
             selectedCategory = activeCategory?.category,
@@ -611,6 +612,7 @@ private fun smoothPath(points: List<Offset>): Path {
 @Composable
 private fun CategoryTrendChart(
     monthKeys: List<String>,
+    monthLabels: List<String>,
     series: List<TrendSeries>,
     selectedMonthKey: String?,
     selectedCategory: String?,
@@ -718,6 +720,29 @@ private fun CategoryTrendChart(
                         )
                     }
                 }
+            }
+        }
+
+        // Sits in the same bottom strip the canvas already padded for (BarBottomPad), one label
+        // per column, lined up under its line — same spot the bar chart prints its month names.
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            monthLabels.forEachIndexed { i, label ->
+                val isSelected = monthKeys.getOrNull(i) == selectedMonthKey
+                Text(
+                    text = label,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
             }
         }
     }
