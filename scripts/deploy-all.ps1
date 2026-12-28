@@ -41,6 +41,15 @@ function Deploy-Schema([string]$Schema, [string]$Target) {
     Set-SchemaValue $Schema
     Write-Host "  local.properties: SHEET_SCHEMA=$Schema"
 
+    # buildConfig { } in build.gradle.kts reads local.properties at configuration time, but
+    # generateNonAndroidBuildConfig's own up-to-date check doesn't reliably notice the value
+    # changed between schemas in the same Gradle daemon/configuration-cache session — it can
+    # silently keep emitting the previous schema's BuildConfig.kt. Force it so each schema's
+    # build actually embeds its own SHEET_SCHEMA instead of quietly reusing the last one.
+    Write-Host "  Regenerating BuildConfig..."
+    & "$RepoRoot\gradlew.bat" ":composeApp:generateNonAndroidBuildConfig" "--rerun-tasks"
+    if ($LASTEXITCODE -ne 0) { throw "BuildConfig regeneration failed for $Schema" }
+
     Write-Host "  Building wasm..."
     & "$RepoRoot\gradlew.bat" ":composeApp:wasmJsBrowserDistribution"
     if ($LASTEXITCODE -ne 0) { throw "Gradle build failed for $Schema" }
