@@ -3,8 +3,12 @@ package org.example.project.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,6 +31,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -45,12 +50,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import org.example.project.model.BudgetCycle
 import org.example.project.model.BudgetPeriod
@@ -64,6 +73,9 @@ import org.example.project.ui.components.categoryGlyphKind
 import org.example.project.ui.effects.rememberPressBounce
 import org.example.project.ui.theme.AmberBrown
 import org.example.project.ui.theme.AppShapes
+import org.example.project.ui.theme.ChartDustyBlue
+import org.example.project.ui.theme.ChartMutedPlum
+import org.example.project.ui.theme.ChartSoftRose
 import org.example.project.ui.theme.ExpenseTerracotta
 import org.example.project.ui.theme.GoldenYellow
 import org.example.project.ui.theme.IncomeGreen
@@ -74,6 +86,8 @@ import org.example.project.viewmodel.SummaryEvent
 import org.example.project.viewmodel.SummaryViewModel
 import org.example.project.viewmodel.createSummaryViewModel
 
+// Appended to, never reordered: existing categories keep whatever color they were already
+// assigned (by load order) once a household crosses 6 categories.
 private val CategoryBarColors = listOf(
     GoldenYellow,
     SageGreen,
@@ -81,6 +95,9 @@ private val CategoryBarColors = listOf(
     IncomeGreen,
     ExpenseTerracotta,
     SageBright,
+    ChartDustyBlue,
+    ChartMutedPlum,
+    ChartSoftRose,
 )
 
 /**
@@ -124,9 +141,14 @@ fun SummaryScreen(
     viewModel: SummaryViewModel = createSummaryViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    // Bars (one total per month) or Trend (one curvy line per category) — just a display mode,
+    // so it lives here rather than round-tripping through the ViewModel. Hoisted above the
+    // content so the header's hint line can switch with it instead of staying generic.
+    var trendMode by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         SummaryHeader(
+            trendMode = trendMode,
             onEditBudgets = onOpenBudgets,
             onOpenPaymentStatus = onOpenPaymentStatus,
         )
@@ -150,6 +172,8 @@ fun SummaryScreen(
                 )
                 uiState.categories.isEmpty() -> SummaryEmpty()
                 else -> SummaryContent(
+                    trendMode = trendMode,
+                    onTrendModeChange = { trendMode = it },
                     categories = uiState.categories,
                     cycle = uiState.cycle,
                     year = uiState.year,
@@ -204,6 +228,9 @@ fun SummaryScreen(
 
 @Composable
 private fun SummaryContent(
+    /** Bars or Trend — hoisted to [SummaryScreen] so the header's hint can switch with it. */
+    trendMode: Boolean,
+    onTrendModeChange: (Boolean) -> Unit,
     categories: List<CategorySummary>,
     /** Whether the user budgets per cut-off or per month — decides the chips and the copy. */
     cycle: BudgetCycle,
@@ -236,9 +263,6 @@ private fun SummaryContent(
     val categoryColors = remember(categories) {
         categories.mapIndexed { i, c -> c.category to colorForIndex(i) }.toMap()
     }
-    // Bars (one total per month) or Trend (one curvy line per category) — just a display
-    // mode, so it lives here rather than round-tripping through the ViewModel.
-    var trendMode by remember { mutableStateOf(false) }
     // Spend per cut-off across every category, keyed by period id.
     val periodTotals = remember(categories, periods) {
         periods.associate { period -> period.id to categories.sumOf { it.spentIn(period.id) } }
@@ -303,8 +327,10 @@ private fun SummaryContent(
         status = BudgetStatus(spent = selectedTotal, budget = chartBudget),
         showRemaining = selectedPeriod != null,
         periodNoun = cycle.noun,
-        // With a category focused the prompt would set the overall budget, which isn't what's shown.
-        onSetBudget = onSetBudget.takeIf { activeCategory == null },
+        // Opens the same Budgets screen whether or not a category is focused — there's no
+        // category-specific budget flow from here, so the CTA stays honest either way, and a
+        // focused category with no budget gets an actionable prompt instead of an empty card.
+        onSetBudget = onSetBudget,
         // Only worth showing when there's a choice to make — never when budgeting monthly.
         selector = if (monthPeriods.size > 1) {
             {
@@ -331,7 +357,7 @@ private fun SummaryContent(
         )
         ChartModeToggle(
             trend = trendMode,
-            onChange = { trendMode = it },
+            onChange = onTrendModeChange,
             modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
         )
     }
@@ -351,8 +377,10 @@ private fun SummaryContent(
             monthKeys = monthBars.map { it.key },
             selectedMonthKey = selectedPeriod?.monthKey,
             selectedCategory = activeCategory?.category,
+            categoryGroups = categoryGroups,
             onCategoryTapped = onCategoryTapped,
         )
+        ScrollForCategoriesHint()
     } else {
         MonthBarChart(
             months = monthBars,
@@ -639,6 +667,16 @@ private fun CategoryTrendChart(
     val maxY = (focusedMax ?: series.flatMap { it.values }.maxOrNull() ?: 0.0).takeIf { it > 0.0 } ?: 1.0
     val guideColor = MaterialTheme.colorScheme.outlineVariant
 
+    // The year's single biggest month for a single category — worth a callout so a dramatic
+    // bump doesn't just sit there unexplained. Hidden once a *different* category is focused,
+    // since the chart then rescales to that line's own max and the peak line is dimmed anyway.
+    val peak = remember(series) {
+        series.flatMap { line -> line.values.mapIndexed { i, v -> Triple(line, i, v) } }
+            .maxByOrNull { it.third }
+            ?.takeIf { it.third > 0.0 }
+    }
+    val showPeak = peak != null && (selectedCategory == null || selectedCategory == peak.first.category)
+
     // Each line grows up from the baseline into its real shape with a little spring overshoot,
     // staggered by category so they arrive one after another rather than all at once.
     val riseFractions = series.mapIndexed { index, line ->
@@ -654,7 +692,7 @@ private fun CategoryTrendChart(
         ).value
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(ChartHeight)
@@ -723,6 +761,43 @@ private fun CategoryTrendChart(
             }
         }
 
+        if (showPeak) {
+            val (peakLine, peakIndex, peakValue) = peak
+            val density = LocalDensity.current
+            val widthPx = with(density) { maxWidth.toPx() }
+            val heightPx = with(density) { maxHeight.toPx() }
+            val colWidth = widthPx / monthKeys.size
+            val peakX = (peakIndex + 0.5f) * colWidth
+            val bottomPad = with(density) { BarBottomPad.toPx() }
+            val topPad = with(density) { BarTopPad.toPx() }
+            val peakY = heightPx - bottomPad - ((peakValue / maxY).toFloat() * (heightPx - topPad - bottomPad))
+            var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
+
+            Box(
+                modifier = Modifier
+                    .onGloballyPositioned { bubbleSize = it.size }
+                    .offset {
+                        val gap = with(density) { 6.dp.toPx() }
+                        val x = (peakX - bubbleSize.width / 2f)
+                            .coerceIn(0f, (widthPx - bubbleSize.width).coerceAtLeast(0f))
+                        val y = (peakY - bubbleSize.height - gap).coerceAtLeast(0f)
+                        IntOffset(x.roundToInt(), y.roundToInt())
+                    }
+                    .clip(AppShapes.pill)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .border(1.dp, peakLine.color, AppShapes.pill)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "Spike: ${peakLine.category} · ${monthLabels.getOrElse(peakIndex) { "" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = peakLine.color,
+                    maxLines = 1,
+                )
+            }
+        }
+
         // Sits in the same bottom strip the canvas already padded for (BarBottomPad), one label
         // per column, lined up under its line — same spot the bar chart prints its month names.
         Row(
@@ -750,7 +825,13 @@ private fun CategoryTrendChart(
 
 private val TrendPointRadius = 3.dp
 
-/** Category + colour swatch; tap to focus a line, same as tapping its tile in the breakdown. */
+/**
+ * Colored chips, one per category — a chip's own tinted background carries its color, rather
+ * than relying on a small glyph swatch inside a dense text row, so a glance at the legend is
+ * enough to match a chip to its line even when two categories' names run long. Biggest-first so
+ * the eye lands on what matters most; tap a chip to focus/zoom that line, same as tapping its
+ * tile in the breakdown below.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrendLegend(
@@ -758,37 +839,109 @@ private fun TrendLegend(
     monthKeys: List<String>,
     selectedMonthKey: String?,
     selectedCategory: String?,
+    /** Expense categories folded under a Main category — shows a "+N" badge, same as its tile. */
+    categoryGroups: Map<String, List<String>>,
     onCategoryTapped: (String) -> Unit,
 ) {
-    // A pinned month (tap/drag on the chart) prints its number next to each name below —
-    // showing every point's number at once would be a wall of digits on a phone screen.
+    // A pinned month (tap/drag on the chart) prints its number on each chip — showing every
+    // point's number at once would be a wall of digits on a phone screen.
     val selectedIndex = selectedMonthKey?.let { monthKeys.indexOf(it) }?.takeIf { it >= 0 }
+    val sorted = remember(series, selectedIndex) {
+        series.sortedByDescending { line -> selectedIndex?.let { line.values[it] } ?: line.values.sum() }
+    }
 
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        series.forEach { line ->
-            val focused = selectedCategory == null || selectedCategory == line.category
+        sorted.forEach { line ->
+            val isFocused = selectedCategory == line.category
+            val focused = selectedCategory == null || isFocused
+            val amount = selectedIndex?.let { line.values[it] }
+            val isZero = amount == 0.0
+            val memberCount = categoryGroups[line.category]?.size ?: 0
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
+                    .alpha(if (isZero) 0.55f else 1f)
                     .clip(AppShapes.pill)
+                    .background(if (isFocused) line.color.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainer)
+                    .then(
+                        if (isFocused) Modifier.border(1.5.dp, line.color, AppShapes.pill) else Modifier,
+                    )
                     .clickable { onCategoryTapped(line.category) }
-                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
-                CategoryGlyph(kind = categoryGlyphKind(line.category), color = line.color, size = 12.dp)
+                CategoryGlyph(kind = categoryGlyphKind(line.category), color = line.color, size = 14.dp)
                 Text(
-                    text = line.category + (selectedIndex?.let { " ${abbreviateAmount(line.values[it])}" } ?: ""),
+                    text = line.category,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (selectedCategory == line.category) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (focused) MaterialTheme.colorScheme.onSurface
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (memberCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(AppShapes.pill)
+                            .background(line.color.copy(alpha = 0.18f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = "+$memberCount",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = line.color,
+                            fontSize = 9.sp,
+                        )
+                    }
+                }
+                if (amount != null) {
+                    Text(
+                        text = abbreviateAmount(amount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * A gentle, self-dismissing-feeling bounce pointing at the category tiles below — the trend
+ * legend's chips can wrap to several rows, pushing the tile grid further off-screen than the
+ * bar chart's single-line legend did, so this makes clear there's more to scroll to.
+ */
+@Composable
+private fun ScrollForCategoriesHint() {
+    val transition = rememberInfiniteTransition(label = "scrollHint")
+    val bob by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(tween(700), repeatMode = RepeatMode.Reverse),
+        label = "scrollHintBob",
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Categories below",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "⌄",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer { translationY = bob },
+        )
     }
 }
 
@@ -1334,6 +1487,7 @@ private fun BudgetStatusPill(
  */
 @Composable
 private fun SummaryHeader(
+    trendMode: Boolean,
     onEditBudgets: (() -> Unit)?,
     onOpenPaymentStatus: (() -> Unit)?,
 ) {
@@ -1347,7 +1501,7 @@ private fun SummaryHeader(
                     .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SummaryHeaderTitle()
+                SummaryHeaderTitle(trendMode)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SummaryHeaderActions(
                         onEditBudgets = onEditBudgets,
@@ -1363,7 +1517,7 @@ private fun SummaryHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) { SummaryHeaderTitle() }
+                Box(modifier = Modifier.weight(1f)) { SummaryHeaderTitle(trendMode) }
                 SummaryHeaderActions(
                     onEditBudgets = onEditBudgets,
                     onOpenPaymentStatus = onOpenPaymentStatus,
@@ -1374,7 +1528,7 @@ private fun SummaryHeader(
 }
 
 @Composable
-private fun SummaryHeaderTitle() {
+private fun SummaryHeaderTitle(trendMode: Boolean) {
     Column {
         Text(
             text = "Spending Summary",
@@ -1383,7 +1537,8 @@ private fun SummaryHeaderTitle() {
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "Tap a month · pull down to refresh",
+            text = if (trendMode) "Tap a legend chip to zoom in · tap a month to pin it"
+                   else "Tap a month · pull down to refresh",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -19,6 +19,13 @@ val DarkForest = Color(0xFF0F2E24)
 val IncomeGreen = Color(0xFF2E7D52)
 val ExpenseTerracotta = Color(0xFFC0492B)
 
+// Chart-only accents (not part of the M3 scheme either): the category trend chart cycles
+// through more colors than the 6 brand/semantic ones above so two categories' lines don't
+// end up sharing a color once a household has more than 6 expense categories.
+val ChartDustyBlue = Color(0xFF5B86B8)
+val ChartMutedPlum = Color(0xFF8B6AA8)
+val ChartSoftRose = Color(0xFFD4738A)
+
 // Tonal variants (hand-tuned for theme contrast)
 val GoldenLight = Color(0xFFFFE08A)   // light golden container
 val GoldenDeep = Color(0xFF4A3600)    // deep golden for on-container text
