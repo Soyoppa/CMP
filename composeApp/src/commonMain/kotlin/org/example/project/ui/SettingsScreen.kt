@@ -62,9 +62,17 @@ import org.example.project.data.ai.AiUsageTracker
 import org.example.project.data.ai.ProviderUsage
 import org.example.project.data.ai.SessionUsage
 import org.example.project.ui.components.BounceSurface
+import org.example.project.ui.components.CategoryGlyph
+import org.example.project.ui.components.CategoryGlyphKind
+import org.example.project.ui.components.SettingsGlyph
+import org.example.project.ui.components.SettingsGlyphKind
 import org.example.project.ui.effects.rememberPressBounce
+import org.example.project.ui.theme.AmberBrown
 import org.example.project.ui.theme.AppShapes
+import org.example.project.ui.theme.ExpenseTerracotta
+import org.example.project.ui.theme.GoldenYellow
 import org.example.project.ui.theme.IncomeGreen
+import org.example.project.ui.theme.SageGreen
 import org.example.project.viewmodel.DiagnosticKind
 import org.example.project.viewmodel.DiagnosticResult
 import org.example.project.viewmodel.SettingsEvent
@@ -138,12 +146,14 @@ fun SettingsScreen(
                     else -> countLabel(uiState.expenseCategoryCount, "option")
                 },
                 onClick = onOpenCategories,
+                icon = { RowIcon(GoldenYellow) { CategoryGlyph(kind = CategoryGlyphKind.TAG, color = GoldenYellow) } },
             )
             NavigationRow(
                 title = "Payment modes",
                 subtitle = if (uiState.paymentModeCount == 0) "None yet — cash, cards, e-wallets…"
                 else countLabel(uiState.paymentModeCount, "payment mode"),
                 onClick = onOpenPaymentModes,
+                icon = { RowIcon(SageGreen) { CategoryGlyph(kind = CategoryGlyphKind.WALLET, color = SageGreen) } },
             )
             if (profile.summaryAvailable) {
                 BudgetCycleCard(
@@ -158,6 +168,7 @@ fun SettingsScreen(
                         BudgetCycle.MONTHLY -> "Set what you can spend each month"
                     },
                     onClick = onOpenBudgets,
+                    icon = { RowIcon(AmberBrown) { CategoryGlyph(kind = CategoryGlyphKind.COINS, color = AmberBrown) } },
                 )
             }
         }
@@ -167,12 +178,14 @@ fun SettingsScreen(
                 title = "Transactions",
                 subtitle = "Review or delete what you've logged",
                 onClick = onOpenTransactions,
+                icon = { RowIcon(MaterialTheme.colorScheme.primary) { CategoryGlyph(kind = CategoryGlyphKind.RECEIPT, color = MaterialTheme.colorScheme.primary) } },
             )
             if (onOpenPaymentStatus != null) {
                 NavigationRow(
                     title = "Paid & unpaid",
                     subtitle = "See what's settled and what's outstanding, per payment mode",
                     onClick = onOpenPaymentStatus,
+                    icon = { RowIcon(IncomeGreen) { SettingsGlyph(kind = SettingsGlyphKind.CHECK_CIRCLE, color = IncomeGreen) } },
                 )
             }
             ExcludedCategoriesCard(
@@ -186,17 +199,23 @@ fun SettingsScreen(
         }
 
         SettingsSection(title = "Appearance") {
-            DarkModeToggleRow(
-                isDarkTheme = isDarkTheme,
-                onDarkThemeChange = onDarkThemeChange,
+            SwitchRow(
+                title = "Dark mode",
+                subtitle = if (isDarkTheme) "Dark surfaces, low-light friendly." else "Light surfaces follow your system default.",
+                checked = isDarkTheme,
+                onCheckedChange = onDarkThemeChange,
+                icon = { RowIcon(SageGreen) { SettingsGlyph(kind = SettingsGlyphKind.MOON, color = SageGreen) } },
             )
         }
 
         if (aiAvailable && profile.summaryAvailable) {
             SettingsSection(title = "AI Assistant") {
-                PerMessageTokensToggleRow(
+                SwitchRow(
+                    title = "Show per-message tokens",
+                    subtitle = "Adds a faint model · token count under each AI reply in chat.",
                     checked = showPerMessageTokens,
                     onCheckedChange = AiPrefs::setShowPerMessageTokens,
+                    icon = { RowIcon(MaterialTheme.colorScheme.primary) { SettingsGlyph(kind = SettingsGlyphKind.SPARKLE, color = MaterialTheme.colorScheme.primary) } },
                 )
                 AiUsageCard(usage = usage, onReset = AiUsageTracker::reset)
                 AiTokenInfoCard()
@@ -213,6 +232,7 @@ fun SettingsScreen(
                     checked = uiState.sheetsEnabled,
                     enabled = !uiState.isSwitchingSheets,
                     onCheckedChange = { viewModel.onEvent(SettingsEvent.SheetsToggled(it)) },
+                    icon = { RowIcon(SageGreen) { SettingsGlyph(kind = SettingsGlyphKind.GRID, color = SageGreen) } },
                 )
                 TestActionButton(
                     label = "Test read",
@@ -231,6 +251,7 @@ fun SettingsScreen(
                     subtitle = "Permanently delete your account and all of its data",
                     onClick = onDeleteAccount,
                     destructive = true,
+                    icon = { RowIcon(MaterialTheme.colorScheme.error) { SettingsGlyph(kind = SettingsGlyphKind.TRASH, color = MaterialTheme.colorScheme.error) } },
                 )
             } else {
                 NavigationRow(
@@ -238,6 +259,7 @@ fun SettingsScreen(
                     subtitle = "Delete every transaction, list and budget stored here",
                     onClick = { viewModel.onEvent(SettingsEvent.EraseClicked) },
                     destructive = true,
+                    icon = { RowIcon(MaterialTheme.colorScheme.error) { SettingsGlyph(kind = SettingsGlyphKind.TRASH, color = MaterialTheme.colorScheme.error) } },
                 )
             }
         }
@@ -430,6 +452,19 @@ private fun SettingsSection(
     }
 }
 
+/** A small tinted circle behind a leading row icon — keeps every glyph the same footprint. */
+@Composable
+private fun RowIcon(color: Color, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .padding(end = 12.dp)
+            .size(36.dp)
+            .clip(AppShapes.pill)
+            .background(color.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
 /** Account email + sign-out. */
 @Composable
 private fun AccountRow(email: String?, onSignOut: () -> Unit) {
@@ -442,6 +477,9 @@ private fun AccountRow(email: String?, onSignOut: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        RowIcon(MaterialTheme.colorScheme.primary) {
+            CategoryGlyph(kind = CategoryGlyphKind.USER, color = MaterialTheme.colorScheme.primary)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = email ?: "Signed in",
@@ -502,15 +540,18 @@ private fun ExcludedCategoriesCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(AppShapes.field)
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = "Exclude categories",
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RowIcon(ExpenseTerracotta) { SettingsGlyph(kind = SettingsGlyphKind.FILTER, color = ExpenseTerracotta) }
+            Text(
+                text = "Exclude categories",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+        }
         Text(
             text = "A category containing this text is left out everywhere, not just the Summary.",
             style = MaterialTheme.typography.bodySmall,
@@ -600,9 +641,15 @@ private fun ExcludedPatternChip(pattern: String, onRemove: () -> Unit) {
     }
 }
 
-/** A tappable settings row that navigates elsewhere (title + subtitle + chevron). */
+/** A tappable settings row that navigates elsewhere (optional leading icon + title + subtitle + chevron). */
 @Composable
-private fun NavigationRow(title: String, subtitle: String, onClick: () -> Unit, destructive: Boolean = false) {
+private fun NavigationRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    destructive: Boolean = false,
+    icon: (@Composable () -> Unit)? = null,
+) {
     val bounce = rememberPressBounce(pressedScale = 0.97f)
     Row(
         modifier = Modifier
@@ -618,6 +665,7 @@ private fun NavigationRow(title: String, subtitle: String, onClick: () -> Unit, 
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.invoke()
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -640,7 +688,7 @@ private fun NavigationRow(title: String, subtitle: String, onClick: () -> Unit, 
     }
 }
 
-/** A labelled switch row (title + subtitle + Switch), the whole row toggles. */
+/** A labelled switch row (optional leading icon + title + subtitle + Switch), the whole row toggles. */
 @Composable
 private fun SwitchRow(
     title: String,
@@ -648,6 +696,7 @@ private fun SwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val bounce = rememberPressBounce(pressedScale = 0.97f)
     Row(
@@ -666,6 +715,7 @@ private fun SwitchRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.invoke()
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 text = title,
@@ -960,53 +1010,6 @@ private fun ResetChip(onReset: () -> Unit) {
     }
 }
 
-@Composable
-private fun PerMessageTokensToggleRow(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-) {
-    val bounce = rememberPressBounce(pressedScale = 0.97f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AppShapes.field)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                interactionSource = bounce.interactionSource,
-                indication = null,
-                onValueChange = onCheckedChange,
-            )
-            .then(bounce.modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Show per-message tokens",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = "Adds a faint model · token count under each AI reply in chat.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                checkedThumbColor = MaterialTheme.colorScheme.surface,
-            ),
-        )
-    }
-}
-
 /** Springy roll-up for a counter value. */
 @Composable
 private fun animatedCount(target: Int): Int {
@@ -1028,50 +1031,6 @@ private fun groupThousands(n: Int): String {
         sb.append(s[i])
     }
     return sb.toString()
-}
-
-@Composable
-private fun DarkModeToggleRow(
-    isDarkTheme: Boolean,
-    onDarkThemeChange: (Boolean) -> Unit,
-) {
-    val bounce = rememberPressBounce(pressedScale = 0.97f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AppShapes.field)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .toggleable(
-                value = isDarkTheme,
-                interactionSource = bounce.interactionSource,
-                indication = null,
-                onValueChange = onDarkThemeChange,
-            )
-            .then(bounce.modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Dark mode",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = if (isDarkTheme) "Dark surfaces, low-light friendly." else "Light surfaces follow your system default.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = isDarkTheme,
-            onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                checkedThumbColor = MaterialTheme.colorScheme.surface,
-            ),
-        )
-    }
 }
 
 @Composable
