@@ -33,8 +33,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -232,6 +236,9 @@ private fun SummaryContent(
     val categoryColors = remember(categories) {
         categories.mapIndexed { i, c -> c.category to colorForIndex(i) }.toMap()
     }
+    // Bars (one total per month) or Trend (one curvy line per category) — just a display
+    // mode, so it lives here rather than round-tripping through the ViewModel.
+    var trendMode by remember { mutableStateOf(false) }
     // Spend per cut-off across every category, keyed by period id.
     val periodTotals = remember(categories, periods) {
         periods.associate { period -> period.id to categories.sumOf { it.spentIn(period.id) } }
@@ -257,6 +264,20 @@ private fun SummaryContent(
             )
         }
     }
+    // One curvy line per category for Trend mode — buckets already carry a Main's combined
+    // total (SpendingBuckets folds its members in upstream), so a combined category just
+    // shows up here as a single line, same as everywhere else. Categories with nothing spent
+    // all year are left out so the legend doesn't fill up with flat zero lines.
+    val trendSeries = remember(categories, monthsInOrder, categoryColors) {
+        categories.filter { it.totalSpent > 0.0 }.map { c ->
+            TrendSeries(
+                category = c.category,
+                color = categoryColors[c.category] ?: SageGreen,
+                values = monthsInOrder.values.map { inMonth -> inMonth.sumOf { c.spentIn(it.id) } },
+            )
+        }
+    }
+
     // The periods of the month on screen — the chips that pick which one the card describes.
     val monthPeriods = selectedPeriod?.let { monthsInOrder[it.monthKey] }.orEmpty()
     // Bars are monthly, so the reference line is too: the month's period budgets added up.
@@ -299,29 +320,49 @@ private fun SummaryContent(
         modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
     )
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.Center,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         YearStepper(
             year = year,
             canGoBack = canGoBack,
             // Later years can't have entries yet, so forward stops at the current one.
             canGoForward = !isCurrentYear,
             onYearChange = onYearChange,
+            modifier = Modifier.align(Alignment.Center),
+        )
+        ChartModeToggle(
+            trend = trendMode,
+            onChange = { trendMode = it },
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
         )
     }
 
-    MonthBarChart(
-        months = monthBars,
-        selectedMonthKey = selectedPeriod?.monthKey,
-        budget = monthBudget,
-        selectedBarColor = chartAccent,
-        onMonthSelected = onMonthSelected,
-    )
-
-    if (monthBudget > 0) {
-        BudgetLegend(budget = monthBudget)
+    if (trendMode) {
+        CategoryTrendChart(
+            monthKeys = monthBars.map { it.key },
+            series = trendSeries,
+            selectedMonthKey = selectedPeriod?.monthKey,
+            selectedCategory = activeCategory?.category,
+            onMonthSelected = onMonthSelected,
+        )
+        Spacer(Modifier.height(10.dp))
+        TrendLegend(
+            series = trendSeries,
+            monthKeys = monthBars.map { it.key },
+            selectedMonthKey = selectedPeriod?.monthKey,
+            selectedCategory = activeCategory?.category,
+            onCategoryTapped = onCategoryTapped,
+        )
+    } else {
+        MonthBarChart(
+            months = monthBars,
+            selectedMonthKey = selectedPeriod?.monthKey,
+            budget = monthBudget,
+            selectedBarColor = chartAccent,
+            onMonthSelected = onMonthSelected,
+        )
+        if (monthBudget > 0) {
+            BudgetLegend(budget = monthBudget)
+        }
     }
 
     Spacer(Modifier.height(20.dp))
@@ -501,6 +542,228 @@ private fun RowScope.BarColumn(
             fontSize = 10.sp,
             maxLines = 1,
         )
+    }
+}
+
+// ─── Bars / Trend toggle ──────────────────────────────────────────────────────
+
+@Composable
+private fun ChartModeToggle(trend: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(AppShapes.pill)
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        listOf(false to "Bars", true to "Trend").forEach { (value, label) ->
+            val selected = value == trend
+            BounceSurface(
+                onClick = { onChange(value) },
+                shape = AppShapes.pill,
+                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                pressedScale = 0.94f,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// ─── Trend chart (per category, curvy) ────────────────────────────────────────
+
+/** One category's line: its monthly totals, aligned to the chart's month columns. */
+@Immutable
+private data class TrendSeries(val category: String, val color: Color, val values: List<Double>)
+
+/**
+ * Turns a dot-to-dot list of points into a smooth Catmull-Rom-ish curve (cubic Bezier
+ * segments through every point, tension 1/6) — a gentle curve rather than a sharp zigzag.
+ */
+private fun smoothPath(points: List<Offset>): Path {
+    val path = Path()
+    if (points.isEmpty()) return path
+    path.moveTo(points[0].x, points[0].y)
+    for (i in 0 until points.size - 1) {
+        val p0 = points[(i - 1).coerceAtLeast(0)]
+        val p1 = points[i]
+        val p2 = points[i + 1]
+        val p3 = points[(i + 2).coerceAtMost(points.size - 1)]
+        path.cubicTo(
+            p1.x + (p2.x - p0.x) / 6f, p1.y + (p2.y - p0.y) / 6f,
+            p2.x - (p3.x - p1.x) / 6f, p2.y - (p3.y - p1.y) / 6f,
+            p2.x, p2.y,
+        )
+    }
+    return path
+}
+
+/**
+ * One curvy line per category, each one bouncing up into place on arrival (staggered spring,
+ * same little-jump-then-settle feel as the bars) instead of just snapping into view. Tap or
+ * drag a month to pin a guide line there — [TrendLegend] below prints that month's numbers.
+ */
+@Composable
+private fun CategoryTrendChart(
+    monthKeys: List<String>,
+    series: List<TrendSeries>,
+    selectedMonthKey: String?,
+    selectedCategory: String?,
+    onMonthSelected: (String) -> Unit,
+) {
+    if (series.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(ChartHeight),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Nothing to trend yet",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+
+    // A big-spending category squashes small ones flat against the baseline on a shared scale.
+    // Tapping one to focus it (same gesture as everywhere else) re-scales to *that* line's own
+    // max instead — a "tap to zoom" rather than a pinch, since nothing else in the app pinches.
+    val focusedMax = selectedCategory?.let { sel -> series.firstOrNull { it.category == sel }?.values?.maxOrNull() }
+    val maxY = (focusedMax ?: series.flatMap { it.values }.maxOrNull() ?: 0.0).takeIf { it > 0.0 } ?: 1.0
+    val guideColor = MaterialTheme.colorScheme.outlineVariant
+
+    // Each line grows up from the baseline into its real shape with a little spring overshoot,
+    // staggered by category so they arrive one after another rather than all at once.
+    val riseFractions = series.mapIndexed { index, line ->
+        var started by remember(line.category) { mutableStateOf(false) }
+        LaunchedEffect(line.category) {
+            delay(index * 70L)
+            started = true
+        }
+        animateFloatAsState(
+            targetValue = if (started) 1f else 0f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+            label = "trend_${line.category}",
+        ).value
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ChartHeight)
+            .padding(horizontal = 16.dp)
+            .pointerInput(monthKeys) {
+                if (monthKeys.isEmpty()) return@pointerInput
+                fun indexAt(x: Float) = (x / size.width * monthKeys.size).toInt().coerceIn(0, monthKeys.lastIndex)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    onMonthSelected(monthKeys[indexAt(down.position.x)])
+                    do {
+                        val event = awaitPointerEvent()
+                        val pos = event.changes.firstOrNull()?.position ?: break
+                        onMonthSelected(monthKeys[indexAt(pos.x)])
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (monthKeys.isEmpty()) return@Canvas
+            val bottomPad = BarBottomPad.toPx()
+            val topPad = BarTopPad.toPx()
+            val drawHeight = size.height - topPad - bottomPad
+            val colWidth = size.width / monthKeys.size
+            fun xAt(i: Int) = (i + 0.5f) * colWidth
+            fun yAt(value: Double, rise: Float) =
+                size.height - bottomPad - ((value / maxY).toFloat() * drawHeight * rise)
+
+            selectedMonthKey?.let { key ->
+                val i = monthKeys.indexOf(key)
+                if (i >= 0) {
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(xAt(i), topPad * 0.3f),
+                        end = Offset(xAt(i), size.height - bottomPad),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = BudgetLineDash,
+                    )
+                }
+            }
+
+            // Focusing a small category re-scales past the big ones' own values (see maxY
+            // above), which would otherwise poke out past the top edge — clip it off cleanly.
+            clipRect {
+                series.forEachIndexed { s, line ->
+                    val rise = riseFractions[s]
+                    val focused = selectedCategory == null || selectedCategory == line.category
+                    val points = line.values.mapIndexed { i, v -> Offset(xAt(i), yAt(v, rise)) }
+                    drawPath(
+                        path = smoothPath(points),
+                        color = line.color.copy(alpha = if (focused) 0.9f else 0.25f),
+                        style = Stroke(
+                            width = (if (selectedCategory == line.category) 3.dp else 2.dp).toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                    points.forEach { p ->
+                        drawCircle(
+                            color = line.color.copy(alpha = if (focused) 1f else 0.3f),
+                            radius = TrendPointRadius.toPx() * rise,
+                            center = p,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val TrendPointRadius = 3.dp
+
+/** Category + colour swatch; tap to focus a line, same as tapping its tile in the breakdown. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrendLegend(
+    series: List<TrendSeries>,
+    monthKeys: List<String>,
+    selectedMonthKey: String?,
+    selectedCategory: String?,
+    onCategoryTapped: (String) -> Unit,
+) {
+    // A pinned month (tap/drag on the chart) prints its number next to each name below —
+    // showing every point's number at once would be a wall of digits on a phone screen.
+    val selectedIndex = selectedMonthKey?.let { monthKeys.indexOf(it) }?.takeIf { it >= 0 }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        series.forEach { line ->
+            val focused = selectedCategory == null || selectedCategory == line.category
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(AppShapes.pill)
+                    .clickable { onCategoryTapped(line.category) }
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+            ) {
+                CategoryGlyph(kind = categoryGlyphKind(line.category), color = line.color, size = 12.dp)
+                Text(
+                    text = line.category + (selectedIndex?.let { " ${abbreviateAmount(line.values[it])}" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selectedCategory == line.category) FontWeight.Bold else FontWeight.Medium,
+                    color = if (focused) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
