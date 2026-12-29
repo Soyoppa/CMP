@@ -22,6 +22,7 @@ node_modules/
 .firebase/
 .claude/settings.local.json
 .claude/skills/
+.mcp.json
 
 # --- Secrets / local-only (safety net) ---
 # Keep real config local no matter where it lives; .example templates stay committed.

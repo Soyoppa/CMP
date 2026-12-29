@@ -66,6 +66,9 @@ import kotlinproject.composeapp.generated.resources.failed
 import kotlinproject.composeapp.generated.resources.success
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+import kotlin.time.Duration.Companion.minutes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -170,6 +173,11 @@ fun App() {
     }
 }
 
+/** Minimum gap between resume-triggered re-reads of the cloud ledger/config (see [SignedInApp]). */
+@OptIn(ExperimentalTime::class)
+private val RESUME_REFRESH_COOLDOWN = 2.minutes
+
+@OptIn(ExperimentalTime::class)
 @Composable
 private fun SignedInApp(
     user: AppUser,
@@ -189,16 +197,24 @@ private fun SignedInApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Accounts can be edited elsewhere (the web, another phone): coming back to the app re-reads.
+    // Debounced — a cloud ledger re-read costs one Firestore document read per transaction, so
+    // quickly flicking focus away and back (switching tabs, a brief app-switch) shouldn't pay for
+    // it more than once every [RESUME_REFRESH_COOLDOWN].
     val lifecycleOwner = LocalLifecycleOwner.current
     if (user is AppUser.Account) {
         LaunchedEffect(graph, lifecycleOwner) {
             var firstResume = true
+            var lastRefresh = Clock.System.now()
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 if (firstResume) {
                     firstResume = false
                 } else {
-                    graph.ledger.invalidate()
-                    graph.config.refresh()
+                    val now = Clock.System.now()
+                    if (now - lastRefresh >= RESUME_REFRESH_COOLDOWN) {
+                        lastRefresh = now
+                        graph.ledger.invalidate()
+                        graph.config.refresh()
+                    }
                 }
             }
         }
