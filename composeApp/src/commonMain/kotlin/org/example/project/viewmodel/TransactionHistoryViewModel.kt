@@ -97,7 +97,7 @@ class TransactionHistoryViewModel(
         if (!quiet) _uiState.update { it.copy(year = year, isLoading = true, error = null) }
         viewModelScope.launch {
             try {
-                val ledgerYear = ledgerRepository.readYear(year)
+                val ledgerYear = ledgerRepository.readYear(year, caller = "History.load")
                 _uiState.update {
                     // Ignore a late result for a year the user has already navigated away from.
                     if (it.year != year) it

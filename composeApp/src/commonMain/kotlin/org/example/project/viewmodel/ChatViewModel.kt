@@ -64,7 +64,7 @@ class ChatViewModel(
     private suspend fun fetchLedger(): List<LedgerEntry> {
         _uiState.update { it.copy(isLoadingTransactions = true) }
         return try {
-            ledgerRepository.expensesIn(DateUtils.today().year).also {
+            ledgerRepository.expensesIn(DateUtils.today().year, caller = "Chat.fetchLedger").also {
                 _uiState.update { s -> s.copy(isLoadingTransactions = false, transactionsLoaded = true) }
             }
         } catch (e: Exception) {

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.example.project.config.BuildConfig
 import org.example.project.config.FeatureFlagStore
 import org.example.project.config.LedgerProfile
 import org.example.project.data.ai.AiPrefs
@@ -225,6 +226,13 @@ fun SettingsScreen(
         // Only accounts the project owner granted the household sheet ever see this.
         if (uiState.sheetsGranted) {
             SettingsSection(title = "Developer") {
+                // Confirms exactly what's live without comparing file hashes by hand (see the
+                // deploy's own BUILD_COMMIT/BUILD_TIME in composeApp/build.gradle.kts).
+                Text(
+                    text = "Build ${BuildConfig.BUILD_COMMIT} · ${BuildConfig.BUILD_TIME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 SwitchRow(
                     title = "Household sheet ledger",
                     subtitle = if (uiState.sheetsEnabled) "Transactions read from and save to the household Google Sheet."

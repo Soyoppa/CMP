@@ -192,7 +192,7 @@ class SummaryViewModel(
             try {
                 // Budgets and categories first: the prompt and the breakdown both depend on them.
                 config.ensureLoaded()
-                val ledgerYear = ledger.readYear(year)
+                val ledgerYear = ledger.readYear(year, caller = "Summary.load")
                 if (_uiState.value.year != year) return@launch // the user moved on meanwhile
                 loaded = LoadedYear(year, ledgerYear.expenses, ledgerYear.earliestYear)
                 recompute()

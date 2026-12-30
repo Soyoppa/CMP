@@ -106,7 +106,7 @@ class PaymentStatusViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(year = year, isLoading = true, error = null) }
             try {
-                val ledgerYear = repository.readYear(year)
+                val ledgerYear = repository.readYear(year, caller = "PaymentStatus.load")
                 val entries = ledgerYear.expenses
                 val spelling = canonicalSpellings(entries)
                 allEntries = entries.map { txn ->

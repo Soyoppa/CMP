@@ -199,7 +199,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             val result = try {
                 val year = DateUtils.today().year
-                val recent = session.ledger.readYear(year).entries.takeLast(3).reversed()
+                val recent = session.ledger.readYear(year, caller = "Settings.testRead").entries.takeLast(3).reversed()
                 if (recent.isEmpty()) {
                     DiagnosticResult(DiagnosticKind.WARNING, "Read succeeded but the ledger has no transactions in $year.")
                 } else {

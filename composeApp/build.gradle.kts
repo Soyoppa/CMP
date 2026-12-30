@@ -1,6 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.Instant
 import java.util.Properties
 
 plugins {
@@ -31,6 +32,13 @@ val keystoreProperties = Properties().apply {
 
 val appVersionCode = providers.gradleProperty("app.versionCode").get().toInt()
 val appVersionName = providers.gradleProperty("app.versionName").get()
+
+// Identifies exactly what's running — Settings → Developer shows this, so a deploy can be
+// confirmed live without comparing file hashes by hand.
+val buildCommit = providers.exec {
+    commandLine("git", "rev-parse", "--short", "HEAD")
+}.standardOutput.asText.get().trim()
+val buildTime = Instant.now().toString()
 
 kotlin {
     androidTarget {
@@ -228,6 +236,11 @@ buildConfig {
     }
 
     field("SHEET_SCHEMA", activeSchema)
+    // Like SHEET_SCHEMA, Gradle's up-to-date check doesn't reliably notice these changing between
+    // builds in the same daemon session — force-regenerate (generateNonAndroidBuildConfig
+    // --rerun-tasks) when you need a build to pick up the current commit.
+    field("BUILD_COMMIT", buildCommit)
+    field("BUILD_TIME", buildTime)
     // Optional: only granted accounts talk to the sheet (apps-script/sheets-gateway.gs); leave it
     // out of store builds if the gateway should not be reachable from them.
     field("SHEETS_GATEWAY_URL", schemaProp("SHEETS_GATEWAY_URL").orEmpty())

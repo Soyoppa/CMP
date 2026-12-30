@@ -56,6 +56,10 @@ class ConfigRepository(
             val loadedConfig = profile.withBuiltIns(store.load())
             loaded = true
             _state.value = ConfigState(isLoading = false, config = loadedConfig)
+            // Temporary instrumentation (see LedgerRepository.logRead) — this always re-fetches
+            // (ensureLoaded only calls it once per session; refresh() is the repeat case), so every
+            // line here is a real read: 3 option-list docs + preferences + one per saved budget.
+            println("[config-read] caller=ConfigRepository.load result=FETCH budgets=${loadedConfig.budgets.size}")
         } catch (e: Exception) {
             _state.update { it.copy(isLoading = false, error = e.toUserMessage("Couldn't load your settings.")) }
         }

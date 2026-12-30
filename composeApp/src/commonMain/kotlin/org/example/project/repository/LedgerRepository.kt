@@ -29,7 +29,9 @@ import org.example.project.model.UserConfig
  * [readYear] caches each year's rows in memory until something invalidates them ([changed]) — a
  * cloud ledger otherwise re-reads every transaction document for the year (Firestore bills per
  * document, not per call) on every call, and several screens (Summary, History, Paid & Unpaid, the
- * AI assistant) all ask for the same year independently.
+ * AI assistant) all ask for the same year independently. Every call is logged (console, so it shows
+ * up in a deployed site's own browser dev tools) with who asked, whether it hit the cache or fetched
+ * fresh, and a running count per caller — see [logRead].
  */
 class LedgerRepository(
     private val source: LedgerDataSource,
@@ -41,19 +43,44 @@ class LedgerRepository(
 
     private val cacheLock = Mutex()
     private val cache = mutableMapOf<Int, LedgerYear>()
+    private val callCounts = mutableMapOf<String, Int>()
 
-    /** One calendar year of rows (already exclude-filtered), plus how far back the ledger goes. */
-    suspend fun readYear(year: Int): LedgerYear {
-        val ledgerYear = cacheLock.withLock { cache[year] } ?: source.readYear(year).also { fetched ->
-            cacheLock.withLock { cache[year] = fetched }
+    /**
+     * One calendar year of rows (already exclude-filtered), plus how far back the ledger goes.
+     * [caller] identifies the feature/function asking (e.g. "Summary.load") purely for [logRead] —
+     * it has no effect on what's returned.
+     */
+    suspend fun readYear(year: Int, caller: String): LedgerYear {
+        val cached = cacheLock.withLock { cache[year] }
+        val ledgerYear: LedgerYear
+        val fromCache: Boolean
+        if (cached != null) {
+            ledgerYear = cached
+            fromCache = true
+        } else {
+            ledgerYear = source.readYear(year)
+            cacheLock.withLock { cache[year] = ledgerYear }
+            fromCache = false
         }
+        logRead(caller, year, fromCache, ledgerYear.entries.size)
         config.ensureLoaded()
         if (config.config.excludedCategoryPatterns.isEmpty()) return ledgerYear
         return ledgerYear.copy(entries = ledgerYear.entries.filterNot { config.config.isExcluded(it.category) })
     }
 
     /** [year]'s expense rows — the Summary, Paid & Unpaid and AI context all work per year. */
-    suspend fun expensesIn(year: Int): List<LedgerEntry> = readYear(year).expenses
+    suspend fun expensesIn(year: Int, caller: String): List<LedgerEntry> = readYear(year, caller).expenses
+
+    /** One console line per [readYear] call — temporary instrumentation for investigating read volume. */
+    private suspend fun logRead(caller: String, year: Int, fromCache: Boolean, entryCount: Int) {
+        val total = cacheLock.withLock {
+            val next = (callCounts[caller] ?: 0) + 1
+            callCounts[caller] = next
+            next
+        }
+        val kind = if (fromCache) "CACHE" else "FETCH"
+        println("[ledger-read] caller=$caller year=$year result=$kind entries=$entryCount totalCallsThisSession=$total")
+    }
 
     suspend fun addTransaction(transaction: Transaction): AddTransactionResult =
         source.addTransaction(transaction).also { if (it.success) changed() }

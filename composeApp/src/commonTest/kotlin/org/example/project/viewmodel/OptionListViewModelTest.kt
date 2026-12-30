@@ -57,7 +57,7 @@ class OptionListViewModelTest {
         assertEquals(listOf("Meals"), vm.uiState.value.items)
         assertNull(vm.uiState.value.renaming)
         // Past transactions follow the rename.
-        assertEquals("Meals", ledger.readYear(2026).entries.single().category)
+        assertEquals("Meals", ledger.readYear(2026, caller = "test").entries.single().category)
 
         vm.onEvent(OptionListEvent.DeleteClicked("Meals"))
         assertEquals(listOf("Meals"), vm.uiState.value.items) // nothing removed until confirmed
